@@ -1,0 +1,71 @@
+package_name <- function() {
+  unname(getNamespaceName(environment(package_name)))
+}
+
+empty_object <- function() {
+  structure(list(), names = character())
+}
+
+is_json_object <- function(value) {
+  is.list(value) && !is.null(names(value))
+}
+
+is_json_string <- function(value) {
+  is.character(value) && length(value) == 1L && !is.na(value)
+}
+
+encode_json <- function(value, pretty = FALSE) {
+  as.character(jsonlite::toJSON(value, auto_unbox = TRUE, null = "null",
+                               digits = NA, pretty = pretty))
+}
+
+utf8_text <- function(bytes) {
+  if (as.raw(0L) %in% bytes) {
+    stop("NUL byte in JSON input", call. = FALSE)
+  }
+  value <- rawToChar(bytes)
+  Encoding(value) <- "UTF-8"
+  if (!validUTF8(value)) {
+    stop("Invalid UTF-8 in JSON input", call. = FALSE)
+  }
+  value
+}
+
+read_json_text <- function(path) {
+  utf8_text(readBin(path, "raw", n = file.size(path)))
+}
+
+read_json_file <- function(path) {
+  jsonlite::parse_json(read_json_text(path), simplifyVector = FALSE)
+}
+
+install_text <- function() {
+  read_json_file(system.file("ko.json", package = package_name(), mustWork = TRUE))
+}
+
+wire_json <- function(reply) {
+  id <- reply$id
+  if (is.numeric(id)) {
+    # Render integer IDs in full decimal form to avoid jsonlite's rounding.
+    reply$id <- NULL
+    body <- encode_json(reply)
+    json <- paste0('{"id":', sprintf("%.0f", id), ",", substring(body, 2L))
+  } else {
+    json <- encode_json(reply)
+  }
+  json <- enc2utf8(json)
+  points <- utf8ToInt(json)
+  if (all(points < 128L)) {
+    return(json)
+  }
+
+  characters <- intToUtf8(points, multiple = TRUE)
+  basic <- points >= 128L & points < 65536L
+  supplementary <- points >= 65536L
+  characters[basic] <- sprintf("\\u%04x", points[basic])
+  pairs <- points[supplementary] - 65536L
+  characters[supplementary] <- sprintf("\\u%04x\\u%04x",
+                                      0xd800L + pairs %/% 1024L,
+                                      0xdc00L + pairs %% 1024L)
+  paste0(characters, collapse = "")
+}
