@@ -103,7 +103,7 @@ check_server <- function() {
            request(NULL, "ping"), request(method = "ping"), request(1.5, "ping"),
            request(6L, "tools/call", list(name = "other")),
            request(7L, "tools/call", 7L),
-           request(strrep("x", 70L * 1024L), "ping"))
+           request(strrep("x", 257L * 1024L), "ping"))
   versions <- c("2025-03-26", "2025-06-18", "2025-11-25", "1900-01-01")
   later <- vapply(seq_along(versions), function(index) {
     initialize(index + 7L, versions[[index]])
@@ -113,14 +113,16 @@ check_server <- function() {
   large_ids <- c("2147483648", "9007199254740991", "9007199254740992", "-9007199254740992")
   methods <- c("ping", "ping", "ping", "unknown")
   large_requests <- paste0('{"jsonrpc":"2.0","method":"', methods, '","id":', large_ids, "}")
-  no_data_tools <- c("preview_fake", "try_analysis", "request_analysis", "get_result")
+  no_data_tools <- c("get_practice_data", "request_run",
+                     if (config$platform == "darwin") "try_code")
   no_data <- vapply(no_data_tools, function(name) {
     request(name, "tools/call", list(name = name))
   }, character(1L))
   unicode_id <- "\ud55c\uae00 \U0001f9ea"
   last <- paste0('{"jsonrpc":"2.0","method":"ping","id":"', unicode_id, '"}')
   stopifnot(any(as.integer(charToRaw(last)) >= 128L))
-  followups <- c(later, null_arguments, large_requests, no_data, last)
+  long_id <- strrep("x", 70L * 1024L)
+  followups <- c(later, null_arguments, large_requests, no_data, request(long_id, "ping"), last)
   bytes <- c(charToRaw(paste0(paste(c(short, bad), collapse = "\n"), "\n")),
              as.raw(c(0xff, 0x0a, 0x00, 0x0a)),
              charToRaw(enc2utf8(paste(followups, collapse = "\r\n"))))
@@ -147,35 +149,31 @@ check_server <- function() {
   stopifnot(all(vapply(first, function(reply) is.numeric(reply$id), logical(1))),
             identical(vapply(first, function(reply) as.integer(reply$id), integer(1)), 1:5))
   hello <- first[[1L]]$result
+  practice <- if (config$platform == "darwin") text$practice_mac else text$practice_external
   stopifnot(identical(hello$protocolVersion, "2024-11-05"),
             identical(hello$capabilities$tools, package_ns$empty_object()),
             identical(hello$serverInfo$name, config$name),
-            identical(hello$instructions, text$instructions),
+            identical(hello$instructions, paste(text$instructions, practice)),
             first[[3L]]$error$code == -32601L, first[[4L]]$error$code == -32601L)
   listed <- first[[2L]]$result$tools
-  spec_schema <- listed[[3L]]$inputSchema$properties$spec$oneOf
+  names(listed) <- vapply(listed, "[[", character(1L), "name")
+  run <- listed$request_run
   schema_sizes <- vapply(listed, function(tool) {
     nchar(enc2utf8(package_ns$encode_json(tool$inputSchema)), type = "bytes")
   }, integer(1L))
-  stopifnot(identical(vapply(listed, "[[", character(1L), "name"),
-                      c("describe_data", no_data_tools)),
-            isTRUE(listed[[1L]]$annotations$readOnlyHint),
-            identical(listed[[1L]]$inputSchema$properties, package_ns$empty_object()),
-            identical(listed[[4L]]$annotations$readOnlyHint, FALSE),
-            identical(listed[[4L]]$annotations$destructiveHint, FALSE),
+  stopifnot(identical(names(listed), c("describe_data", "get_practice_data",
+                                     if (config$platform == "darwin") "try_code",
+                                     "request_packages", "request_run", "get_status")),
+            isTRUE(listed$describe_data$annotations$readOnlyHint),
+            identical(listed$get_practice_data$inputSchema$properties, package_ns$empty_object()),
+            identical(run$annotations$readOnlyHint, FALSE),
+            identical(run$annotations$destructiveHint, FALSE),
             all(vapply(listed, function(tool) identical(tool$annotations$openWorldHint, FALSE), logical(1L))),
-            identical(listed[[4L]]$inputSchema$required, list("spec", "reason")),
-            listed[[4L]]$inputSchema$properties$reason$maxLength == 500L,
-            length(spec_schema[[1L]]$properties$analysis$oneOf) == 6L,
-            identical(spec_schema[[2L]]$type, "string"), all(schema_sizes < 4800L))
-  example <- tail(strsplit(listed[[3L]]$description, "\n", fixed = TRUE)[[1L]], 1L)
-  checked <- package_ns$validate_spec(example, list(
-    reading = list(type = "number"),
-    group = list(type = "category", categories = list("1", "2")),
-    status = list(type = "category", categories = list("0", "1"))
-  ), text)
-  stopifnot(length(checked$spec$derive) == 1L, length(checked$spec$filter) == 1L,
-            identical(checked$spec$analysis$type, "chisq"))
+            identical(run$inputSchema$required, list("code", "summary", "packages")),
+            run$inputSchema$properties$summary$maxLength == 500L,
+            run$inputSchema$properties$code$maxLength == 30000L,
+            identical(run$inputSchema$properties$packages$type, "array"),
+            all(schema_sizes < 4800L))
   content <- first[[5L]]$result$content
   stopifnot(identical(content, list(list(type = "text", text = text$connected))))
 
@@ -199,7 +197,8 @@ check_server <- function() {
     stopifnot(identical(reply$id, no_data_tools[[index]]), identical(reply$result$content, content))
   }
   pong <- replies[[length(replies)]]
-  stopifnot(identical(pong$id, unicode_id), identical(pong$result, package_ns$empty_object()))
+  stopifnot(identical(replies[[length(replies) - 1L]]$id, long_id),
+            identical(pong$id, unicode_id), identical(pong$result, package_ns$empty_object()))
 
   # Unix FIFOs let the test hold the child's stdin open until it receives a reply.
   if (.Platform$OS.type != "windows" && nzchar(Sys.which("mkfifo"))) {

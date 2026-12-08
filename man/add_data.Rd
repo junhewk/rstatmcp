@@ -11,7 +11,8 @@ saving.
 }
 \details{
 The CSV path and the selected real data stay in the current R session.
-The local gateway reads the saved description and practice data.
+The local gateway reads the saved description and generates practice data
+from it.
 }
 \value{
 Invisibly returns \code{NULL}.

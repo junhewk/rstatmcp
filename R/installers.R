@@ -36,10 +36,13 @@ launcher_source <- function(name, package_library, jsonlite_library, locale) {
   ), collapse = "\n"), "\n")
 }
 
+desktop_platform <- function(text) {
+  switch(Sys.info()[["sysname"]], Windows = "win32", Darwin = "darwin", Linux = "linux",
+         stop(text$unsupported_platform, call. = FALSE))
+}
+
 installer_config <- function(text) {
-  platform <- switch(Sys.info()[["sysname"]],
-                     Windows = "win32", Darwin = "darwin", Linux = "linux",
-                     stop(text$unsupported_platform, call. = FALSE))
+  platform <- desktop_platform(text)
   locale <- switch(platform, win32 = "", darwin = "en_US.UTF-8", linux = "C.UTF-8")
   env <- if (nzchar(locale)) list(LANG = locale, LC_ALL = locale) else empty_object()
   executable <- if (platform == "win32") "Rscript.exe" else "Rscript"

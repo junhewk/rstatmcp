@@ -68,21 +68,23 @@ number_range <- function(values) {
   if (!is.finite(width) || width <= 0) {
     return(NULL)
   }
-  step <- 10^floor(log10(width))
-  for (increment in step / c(1, 2, 5, 10)) {
-    scaled <- c(lower, upper) / increment
-    rounded <- round(scaled) * increment
-    if (!all(is.finite(rounded))) {
-      next
-    }
-    if (rounded[[1L]] < minimum) {
-      rounded[[1L]] <- ceiling(scaled[[1L]]) * increment
-    }
-    if (rounded[[2L]] > maximum) {
-      rounded[[2L]] <- floor(scaled[[2L]]) * increment
-    }
-    if (rounded[[1L]] < rounded[[2L]] && rounded[[1L]] >= minimum && rounded[[2L]] <= maximum) {
-      return(rounded)
+  increments <- 10^floor(log10(width)) / c(1, 2, 5, 10)
+  for (inward in c(FALSE, TRUE)) {
+    for (increment in increments) {
+      scaled <- c(lower, upper) / increment
+      rounded <- round(scaled) * increment
+      if (!all(is.finite(rounded))) {
+        next
+      }
+      if (inward && rounded[[1L]] < minimum) {
+        rounded[[1L]] <- ceiling(scaled[[1L]]) * increment
+      }
+      if (inward && rounded[[2L]] > maximum) {
+        rounded[[2L]] <- floor(scaled[[2L]]) * increment
+      }
+      if (rounded[[1L]] < rounded[[2L]] && rounded[[1L]] >= minimum && rounded[[2L]] <= maximum) {
+        return(rounded)
+      }
     }
   }
   NULL
@@ -111,7 +113,11 @@ category_choice <- function(values, text) {
 column_choice <- function(profile, type, text) {
   if (type == "category") {
     values <- if (profile$date) as.character(profile$numbers) else profile$values
-    return(category_choice(values, text))
+    choice <- category_choice(values, text)
+    if (profile$date) {
+      choice$metadata$years <- TRUE
+    }
+    return(choice)
   }
   values <- profile$numbers
   observed <- !is.na(values)
@@ -131,9 +137,10 @@ column_choice <- function(profile, type, text) {
       if (!profile$date) {
         digits <- decimal_places(profile$values[observed])
       }
+      metadata$digits <- digits
     }
   }
-  list(values = values, metadata = metadata, digits = digits, reason = reason)
+  list(values = values, metadata = metadata, reason = reason)
 }
 
 private_column_name <- function(name, text) {
@@ -148,17 +155,26 @@ private_column_name <- function(name, text) {
     any(vapply(text$sensitive_names, grepl, logical(1L), x = name, fixed = TRUE))
 }
 
-inspect_column <- function(values, name, text) {
-  observed <- values[!is.na(values)]
-  dates <- NULL
-  if (length(observed) && all(grepl("^[0-9]{4}[-/.][0-9]{1,2}[-/.][0-9]{1,2}$", observed))) {
-    dates <- as.Date(gsub("[/.]", "-", observed), format = "%Y-%m-%d")
-  }
-  is_date <- length(dates) > 0L && !anyNA(dates)
-  numbers <- rep.int(NA_real_, length(values))
-  numbers[!is.na(values)] <- if (is_date) as.numeric(format(dates, "%Y")) else
-    suppressWarnings(as.numeric(observed))
+date_years <- function(values) {
+  matches <- !is.na(values) & grepl("^[0-9]{4}[-/.][0-9]{1,2}[-/.][0-9]{1,2}$", values)
+  years <- rep.int(NA_real_, length(values))
+  dates <- as.Date(gsub("[/.]", "-", values[matches]), format = "%Y-%m-%d")
+  years[matches] <- as.numeric(format(dates, "%Y"))
+  years
+}
+
+read_numbers <- function(values) {
+  numbers <- suppressWarnings(as.numeric(values))
   numbers[!is.finite(numbers)] <- NA_real_
+  numbers
+}
+
+inspect_column <- function(values, name, text) {
+  present <- !is.na(values)
+  observed <- values[present]
+  years <- date_years(values)
+  is_date <- length(observed) > 0L && !anyNA(years[present])
+  numbers <- if (is_date) years else read_numbers(values)
   numeric <- length(observed) > 0L && all(is.finite(numbers[!is.na(values)]))
   whole <- numeric && all(numbers[!is.na(values)] == trunc(numbers[!is.na(values)]))
   distinct <- length(unique(if (numeric) numbers[!is.na(values)] else observed))
@@ -188,45 +204,53 @@ inspect_data_file <- function(path, text) {
   profiles
 }
 
-practice_rows <- function(choices) {
-  had_seed <- exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
-  if (had_seed) {
-    seed <- get(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
-  }
-  on.exit({
-    if (had_seed) {
-      assign(".Random.seed", seed, envir = .GlobalEnv)
-    } else if (exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)) {
-      rm(".Random.seed", envir = .GlobalEnv)
-    }
-  })
-
-  columns <- lapply(choices, function(choice) {
-    metadata <- choice$metadata
-    if (metadata$type == "category") {
-      levels <- unlist(metadata$categories, use.names = FALSE)
-      values <- sample(levels, 200L, replace = TRUE)
-    } else {
-      lower <- metadata$range[[1L]]
-      upper <- metadata$range[[2L]]
-      values <- round(stats::runif(200L, lower, upper), choice$digits)
-      values <- pmin(upper, pmax(lower, values))
-    }
-    values[sample.int(200L, 4L)] <- NA
-    values
-  })
-  lapply(seq_len(200L), function(index) {
-    if (length(columns)) lapply(columns, "[[", index) else empty_object()
-  })
-}
-
 prepare_dataset <- function(profiles) {
   choices <- lapply(profiles, "[[", "choice")
   shown <- Filter(function(choice) is.null(choice$reason), choices)
   columns <- if (length(shown)) lapply(shown, "[[", "metadata") else empty_object()
-  snapshot <- list(id = basename(tempfile("dataset-")), columns = columns,
-                   practice = practice_rows(shown))
-  list(snapshot = snapshot, data = lapply(shown, "[[", "values"))
+  snapshot <- list(id = basename(tempfile("dataset-")), columns = columns)
+  values <- lapply(shown, "[[", "values")
+  size <- if (length(profiles)) length(profiles[[1L]]$values) else 0L
+  data <- selected_frame(values, columns, size)
+  list(snapshot = snapshot, data = data)
+}
+
+selected_frame <- function(values, columns, size) {
+  for (name in names(columns)) {
+    column <- columns[[name]]
+    if (column$type == "category") {
+      values[[name]] <- factor(values[[name]], levels = unlist(column$categories, use.names = FALSE))
+    } else {
+      values[[name]] <- as.numeric(values[[name]])
+    }
+  }
+  structure(values, names = names(columns), row.names = seq_len(size), class = "data.frame")
+}
+
+reload_data <- function(path, columns, text) {
+  raw <- read_data_csv(path, text)
+  missing <- setdiff(names(columns), names(raw))
+  if (length(missing)) {
+    stop(simpleError(sprintf(text$missing_columns, paste(clean_console(missing), collapse = ", "))))
+  }
+  values <- raw[names(columns)]
+  for (name in names(columns)) {
+    column <- columns[[name]]
+    observed <- values[[name]]
+    if (column$type == "date" || isTRUE(column$years)) {
+      observed <- date_years(observed)
+    }
+    if (column$type == "category") {
+      observed <- as.character(observed)
+      levels <- unlist(column$categories, use.names = FALSE)
+      unknown <- !is.na(observed) & !(observed %in% levels)
+      observed[unknown] <- if (text$other_category %in% levels) text$other_category else NA_character_
+    } else {
+      observed <- read_numbers(observed)
+    }
+    values[[name]] <- observed
+  }
+  selected_frame(values, columns, length(raw[[1L]]))
 }
 
 display_label <- function(value, quoted = FALSE) {
@@ -259,24 +283,6 @@ describe_snapshot <- function(snapshot, text) {
     }
   }, character(1L))
   paste(descriptions, collapse = "\n")
-}
-
-practice_data <- function(rows, columns) {
-  values <- lapply(names(columns), function(name) {
-    if (columns[[name]]$type == "category") {
-      vapply(rows, function(row) {
-        value <- row[[name]]
-        if (is.null(value)) NA_character_ else value
-      }, character(1L))
-    } else {
-      vapply(rows, function(row) {
-        value <- row[[name]]
-        if (is.null(value)) NA_real_ else value
-      }, numeric(1L))
-    }
-  })
-  names(values) <- names(columns)
-  values
 }
 
 save_dataset <- function(path, prepared, queue, text) {
@@ -312,6 +318,33 @@ show_choices <- function(profiles, text) {
   }
 }
 
+warn_data_location <- function(path, text, platform = desktop_platform(text),
+                               home = os_home(list(platform = platform, text = text)),
+                               codex = Sys.getenv("CODEX_HOME")) {
+  cat(text$file_access_notice, "\n", sep = "")
+  connected <- tryCatch(suppressWarnings({
+    if (!nzchar(codex)) codex <- file.path(home, ".codex")
+    config <- file.path(codex, "config.toml")
+    if (!file.exists(config)) return(invisible(NULL))
+    headings <- readLines(config, encoding = "UTF-8", warn = FALSE)
+    pattern <- '^\\s*\\[\\s*projects\\s*\\.\\s*("(?:[^"\\\\]|\\\\.)*")\\s*\\]\\s*(?:#.*)?$'
+    matches <- regmatches(headings, regexec(pattern, headings, perl = TRUE))
+    chosen <- normalize_directory(path)
+    selected <- if (platform == "win32") chartr("\\", "/", path) else path
+    any(vapply(Filter(length, matches), function(match) {
+      # Extract just the quoted key, including TOML's Unicode escapes.
+      project <- tryCatch(parse(text = match[[2L]], keep.source = FALSE, encoding = "UTF-8")[[1L]],
+                          error = function(error) NULL)
+      if (!is_json_string(project) || !dir.exists(project)) return(FALSE)
+      root <- normalize_directory(project)
+      lexical <- if (platform == "win32") chartr("\\", "/", project) else project
+      !is.null(home_relative(chosen, root, platform)) ||
+        !is.null(home_relative(selected, lexical, platform))
+    }, logical(1L)))
+  }), error = function(error) FALSE)
+  if (connected) cat(text$connected_folder, "\n", sep = "")
+}
+
 add_data <- function() {
   text <- install_text()
   if (!interactive()) {
@@ -321,6 +354,7 @@ add_data <- function() {
   if (is.null(path)) {
     return(invisible(NULL))
   }
+  warn_data_location(path, text)
   profiles <- inspect_data_file(path, text)
   repeat {
     show_choices(profiles, text)
@@ -346,10 +380,7 @@ add_data <- function() {
     snapshot <- prepared$snapshot
     cat(describe_snapshot(snapshot, text), "\n", sep = "")
     cat(text$practice_preview, "\n")
-    preview <- practice_data(snapshot$practice[1:3], snapshot$columns)
-    table <- if (length(preview)) as.data.frame(preview, check.names = FALSE) else
-      data.frame(row.names = seq_len(3L))
-    print(table, row.names = FALSE)
+    print(practice_data(snapshot$columns)[1:3, , drop = FALSE], row.names = FALSE)
     action <- utils::menu(c(text$save_data, text$choose_again, text$cancel_data))
     if (action == 2L) {
       next

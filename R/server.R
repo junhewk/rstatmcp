@@ -38,14 +38,15 @@ dispatch_mcp <- function(request, text, server_info, queue = queue_directory()) 
       if (!is_json_string(version) || !(version %in% versions)) {
         version <- versions[[1L]]
       }
+      practice <- if (desktop_platform(text) == "darwin") text$practice_mac else text$practice_external
       list(protocolVersion = version, capabilities = list(tools = empty_object()),
-           serverInfo = server_info, instructions = text$instructions)
+           serverInfo = server_info, instructions = paste(text$instructions, practice))
     },
     ping = empty_object(),
     "tools/list" = list(tools = tool_definitions(text)),
     "tools/call" = {
       if (!is_json_object(params) || !is_json_string(params[["name"]]) ||
-          !(params[["name"]] %in% names(text$tool_descriptions))) {
+          !(params[["name"]] %in% tool_names(text))) {
         return(rpc_error(id, -32602L, "Unknown tool or invalid params"))
       }
       call_queue_tool(params[["name"]], params[["arguments"]], queue, text)
@@ -82,7 +83,7 @@ serve_stdio <- function(queue = queue_directory()) {
   on.exit(close(input))
 
   newline <- as.raw(10L)
-  buffer <- raw(64L * 1024L)
+  buffer <- raw(256L * 1024L)
   used <- 0L
   oversized <- FALSE
   repeat {

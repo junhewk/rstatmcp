@@ -16,8 +16,7 @@ read_queue_json <- function(path, text) {
 read_dataset <- function(queue, text) {
   dataset <- read_queue_json(file.path(queue, "dataset.json"), text)
   if (!is.null(dataset) &&
-      (!is_json_string(dataset[["id"]]) || !is_json_object(dataset[["columns"]]) ||
-       !is_json_array(dataset[["practice"]]) || length(dataset[["practice"]]) != 200L)) {
+      (!is_json_string(dataset[["id"]]) || !is_json_object(dataset[["columns"]]))) {
     stop(text$queue_unreadable, call. = FALSE)
   }
   dataset
@@ -37,37 +36,41 @@ write_dataset <- function(dataset, queue, text) {
 
 read_queue_request <- function(queue, id, text) {
   request <- read_queue_json(file.path(queue, "requests", as.character(id), "request.json"), text)
-  if (!is.null(request) &&
-      (!is_json_number(request[["id"]]) || request[["id"]] != id ||
-       !is_json_string(request[["dataset_id"]]) || !is_json_object(request[["spec"]]) ||
-       !is_json_string(request[["reason"]]))) {
+  if (is.null(request)) {
+    return(NULL)
+  }
+  if (!is_json_number(request[["id"]]) || request[["id"]] != id) {
+    stop(text$queue_unreadable, call. = FALSE)
+  }
+  if (is.null(request[["type"]]) && is_json_object(request[["spec"]])) {
+    return(list(id = id, type = "obsolete"))
+  }
+  type <- request[["type"]]
+  if (!is_json_string(type) || !type %in% c("run", "packages") ||
+      !is_json_array(request[["packages"]]) ||
+      (type == "run" && (!is_json_string(request[["dataset_id"]]) ||
+                         !is_json_string(request[["summary"]]) || !is_json_string(request[["code"]])))) {
     stop(text$queue_unreadable, call. = FALSE)
   }
   request
 }
 
-# Keep specification numbers round-trippable. Key order only matters for recode groups.
-request_json <- function(value, sort_keys = FALSE) {
-  if (is_json_number(value)) {
-    return(sub(",", ".", sprintf("%.17g", as.double(value)), fixed = TRUE))
+result_path <- function(queue, id) {
+  file.path(queue, "requests", as.character(id), "result.json")
+}
+
+request_ids <- function(queue) {
+  ids <- suppressWarnings(as.integer(list.files(file.path(queue, "requests"), pattern = "^[1-9][0-9]*$")))
+  sort(ids[!is.na(ids)])
+}
+
+read_queue_result <- function(queue, id, text) {
+  result <- read_queue_json(result_path(queue, id), text)
+  if (!is.null(result) &&
+      (!is_json_string(result[["state"]]) || !result$state %in% c("declined", "done", "failed"))) {
+    stop(text$queue_unreadable, call. = FALSE)
   }
-  if (!is.list(value)) {
-    return(encode_json(value))
-  }
-  if (is_json_object(value)) {
-    keys <- names(value)
-    if (sort_keys) {
-      keys <- sort(keys, method = "radix")
-    }
-    recode <- identical(value[["type"]], "recode")
-    entries <- vapply(keys, function(key) {
-      sort_child <- sort_keys && !(recode && key == "groups")
-      paste0(encode_json(key), ":", request_json(value[[key]], sort_keys = sort_child))
-    }, character(1L))
-    return(paste0("{", paste(entries, collapse = ","), "}"))
-  }
-  entries <- vapply(value, request_json, character(1L), sort_keys = sort_keys)
-  paste0("[", paste(entries, collapse = ","), "]")
+  result
 }
 
 retire_writer <- function(directory, token) {
@@ -123,26 +126,27 @@ acquire_writer <- function(directory, text) {
   }
 }
 
-enqueue_request <- function(queue, dataset_id, spec, reason, text) {
+enqueue_request <- function(queue, request, text) {
   directory <- file.path(queue, "requests")
   # The cap and deduplication share a short critical section across gateway processes.
   owner <- acquire_writer(directory, text)
   on.exit(if (dir.exists(owner)) retire_writer(directory, basename(owner)))
 
-  if (!identical(read_dataset(queue, text)$id, dataset_id)) {
+  dataset <- read_dataset(queue, text)
+  if (request$type == "run" && !identical(dataset$id, request$dataset_id)) {
     stop(text$dataset_changed, call. = FALSE)
   }
-  ids <- suppressWarnings(as.integer(list.files(directory, pattern = "^[1-9][0-9]*$")))
-  ids <- ids[!is.na(ids)]
-  pending <- ids[!file.exists(file.path(directory, ids, "result.json"))]
+  ids <- request_ids(queue)
+  pending <- ids[!file.exists(result_path(queue, ids))]
   waiting <- 0L
-  encoded_spec <- request_json(spec, sort_keys = TRUE)
   for (id in pending) {
-    request <- read_queue_request(queue, id, text)
-    if (is.null(request) || !identical(request$dataset_id, dataset_id)) {
+    previous <- read_queue_request(queue, id, text)
+    if (is.null(previous) || previous$type == "obsolete" ||
+        (previous$type == "run" && !identical(previous$dataset_id, dataset$id))) {
       next
     }
-    if (identical(request_json(request$spec, sort_keys = TRUE), encoded_spec)) {
+    if (identical(previous$type, request$type) && identical(previous$code, request$code) &&
+        setequal(unlist(previous$packages), unlist(request$packages))) {
       return(id)
     }
     waiting <- waiting + 1L
@@ -167,9 +171,9 @@ enqueue_request <- function(queue, dataset_id, spec, reason, text) {
   }
   published <- FALSE
   on.exit(if (!published) unlink(claim, recursive = TRUE, expand = FALSE), add = TRUE, after = FALSE)
-  record <- list(id = id, dataset_id = dataset_id, spec = spec, reason = reason)
+  record <- c(list(id = id), request)
   # A reclaimed lease can no longer publish through its unique staging path.
-  write_queue_json(file.path(claim, "request.json"), request_json(record), text, staging = owner)
+  write_queue_json(file.path(claim, "request.json"), encode_json(record), text, staging = owner)
   published <- TRUE
   id
 }

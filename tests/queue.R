@@ -9,13 +9,13 @@ directory <- file.path(queue, "requests")
 lock <- file.path(directory, ".writer")
 stale_token <- "owner-stale-test"
 stale_owner <- file.path(lock, stale_token)
-columns <- list(score = list(type = "number", range = list(10L, 50L)))
-dataset <- list(id = "parallel-test", columns = columns, practice = rep(list(list(score = 20L)), 200L))
+columns <- list(score = list(type = "number", range = list(10L, 50L), digits = 0L))
+dataset <- list(id = "parallel-test", columns = columns)
 package_ns$write_dataset(dataset, queue, text)
 
-make_spec <- function(value) {
-  list(filter = list(list(column = "score", op = ">=", value = value)),
-       analysis = list(type = "mean_sd", column = "score"))
+run_arguments <- function(value) {
+  list(code = paste0("mean(data$score) + ", value),
+       summary = text$practice_only, packages = list())
 }
 
 marks <- file.path(root, paste0("worker-", seq_len(8L)))
@@ -51,8 +51,7 @@ for (index in seq_along(marks)) {
   input <- paste0(marks[[index]], ".stdin")
   output <- paste0(marks[[index]], ".stdout")
   request <- list(jsonrpc = "2.0", id = index, method = "tools/call",
-                  params = list(name = "request_analysis",
-                                arguments = list(spec = make_spec(index), reason = "Parallel request")))
+                  params = list(name = "request_run", arguments = run_arguments(index)))
   writeBin(charToRaw(paste0(package_ns$encode_json(request), "\n")), input)
   stopifnot(system2(config$command, c("--vanilla", shQuote(script), as.character(index)),
                     stdin = input, stdout = output, stderr = errors[[index]], wait = FALSE) == 0L)
@@ -72,8 +71,7 @@ messages <- vapply(responses, function(response) response$result$content[[1L]]$t
 stopifnot(setequal(messages, sprintf(text$request_queued, seq_along(marks))))
 requests <- lapply(seq_along(marks), function(id) package_ns$read_queue_request(queue, id, text))
 stopifnot(identical(vapply(requests, function(record) as.integer(record$id), integer(1L)), 1:8),
-          setequal(vapply(requests, function(record) as.integer(record$spec$filter[[1L]]$value),
-                          integer(1L)), 1:8))
+          setequal(vapply(requests, "[[", character(1L), "code"), paste0("mean(data$score) + ", 1:8)))
 stopifnot(!dir.exists(lock),
           dir.exists(file.path(directory, ".writer-retired", stale_token, stale_token)))
 active_owner <- package_ns$acquire_writer(directory, text)
@@ -88,13 +86,13 @@ if (.Platform$OS.type != "windows") {
 }
 
 enqueue <- function(value) {
-  spec <- package_ns$validate_spec(make_spec(value), columns, text)$spec
-  package_ns$enqueue_request(queue, dataset$id, spec, "Queue test", text)
+  item <- c(list(type = "run", dataset_id = dataset$id), run_arguments(value))
+  package_ns$enqueue_request(queue, item, text)
 }
 for (index in 9:20) {
   stopifnot(enqueue(index) == index)
 }
-stopifnot(enqueue(requests[[1L]]$spec$filter[[1L]]$value) == 1L)
+stopifnot(enqueue(sub("mean(data$score) + ", "", requests[[1L]]$code, fixed = TRUE)) == 1L)
 full <- tryCatch(enqueue(21L), error = identity)
 stopifnot(inherits(full, "error"), !dir.exists(file.path(directory, ".writer")),
           length(list.files(directory)) == 20L)
@@ -102,8 +100,8 @@ stopifnot(inherits(full, "error"), !dir.exists(file.path(directory, ".writer")),
 dataset$id <- "replacement-test"
 package_ns$write_dataset(dataset, queue, text)
 stopifnot(dir.create(lock, mode = "0700"), Sys.setFileTime(lock, Sys.time() - 30))
-precise <- 9007199254740991
+precise <- "9007199254740991"
 id <- enqueue(precise)
 request <- package_ns$read_queue_request(queue, id, text)
 stopifnot(id == 21L, identical(request$dataset_id, dataset$id),
-          as.numeric(request$spec$filter[[1L]]$value) == precise)
+          identical(request$code, run_arguments(precise)$code))
