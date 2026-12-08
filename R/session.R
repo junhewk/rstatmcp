@@ -6,140 +6,133 @@ pause_listener <- function() {
   function() .live_state$busy <- previous
 }
 
-register_live_session <- function(inbox, text) {
-  inbox <- inbox_directory(inbox, text, create = TRUE)
-  token <- paste0(sprintf("%02x", as.integer(openssl::rand_bytes(16L))), collapse = "")
-  marker <- session_marker(inbox, token)
-  registered <- FALSE
-  on.exit(if (!registered) unlink(marker, expand = FALSE))
-  write_queue_json(marker, "{}", text)
-  write_inbox_json(file.path(inbox, "session.json"), list(token = token, pid = Sys.getpid()),
-                   session_record_limit, text)
-  registered <- TRUE
-  list(inbox = inbox, token = token, marker = marker)
+session_record <- function(data_dir = tools::R_user_dir(package_name(), "data")) {
+  file.path(data_dir, "session.json")
 }
 
-listen_once <- function(session, queue, home, text = ai_text(), user = user_text(),
-                        sandboxes = sandbox_inboxes()) {
-  if (!identical(read_inbox_session(session$inbox)$token, session$token)) return(FALSE)
-  if (isTRUE(.live_state$busy)) return(TRUE)
-  pattern <- paste0("^call-", session$token, "-[a-z0-9]+$")
-  entries <- list.files(c(session$inbox, sandboxes), pattern = pattern, full.names = TRUE)
-  if (!length(entries)) return(TRUE)
-  pending <- file.path(entries, "call.json")
-  links <- Sys.readlink(pending)
-  waiting <- entries[file.exists(pending) | (!is.na(links) & nzchar(links))]
-  if (!length(waiting)) return(TRUE)
-  ordered <- waiting[order(file.mtime(waiting), waiting)]
-  for (exchange in ordered) {
-    if (is.null(inbox_directory(session$inbox, text))) return(FALSE)
-    accepted <- tryCatch(inbox_directory(exchange, text), error = function(error) NULL)
-    if (is.null(accepted)) next
-    claimed <- file.path(exchange, "claimed.json")
-    if (file.exists(claimed) || isTRUE(nzchar(Sys.readlink(claimed), keepNA = TRUE)) ||
-        !suppressWarnings(file.rename(file.path(exchange, "call.json"), claimed))) next
-    call <- read_inbox_json(claimed, mcp_line_limit)
-    keep <- identical(read_inbox_session(session$inbox)$token, session$token)
-    now <- as.numeric(Sys.time())
-    result <- if (!keep) {
-      tool_content(text$session_busy, error = TRUE)
-    } else if (!is_json_string(call[["name"]]) || !call$name %in% tool_names(text) ||
-                  !is_json_number(call[["claim_by"]]) || !is_json_number(call[["reply_by"]])) {
-      tool_content(text$inbox_unavailable, error = TRUE)
-    } else if (call$claim_by <= now || call$reply_by <= now) {
-      tool_content(text$session_busy, error = TRUE)
+read_session_record <- function(path) {
+  info <- file.info(path, extra_cols = FALSE)
+  if (!isFALSE(info$isdir) || is.na(info$size) || info$size < 1L || info$size > 1024L ||
+      isTRUE(nzchar(Sys.readlink(path), keepNA = TRUE))) return(NULL)
+  value <- tryCatch(suppressWarnings({
+    bytes <- readBin(path, "raw", n = 1025L)
+    if (length(bytes) <= 1024L) jsonlite::parse_json(utf8_text(bytes), simplifyVector = FALSE)
+  }), error = function(error) NULL)
+  if (!is_json_object(value) || anyDuplicated(names(value))) return(NULL)
+  port <- value[["port"]]
+  token <- value[["token"]]
+  pid <- value[["pid"]]
+  if (is_json_number(port) && port == trunc(port) && port >= 1L && port <= 65535L &&
+      is_json_string(token) && grepl("^[a-f0-9]{32}\\z", token, perl = TRUE) &&
+      is_json_number(pid) && pid == trunc(pid) && pid >= 1 && pid <= 4294967295) value
+}
+
+with_session_record <- function(path, expr) {
+  directory <- enc2utf8(normalize_directory(dirname(path)))
+  key <- if (.Platform$OS.type == "windows") {
+    digest <- openssl::sha256(charToRaw(enc2utf8(tolower(directory))))
+    paste0("Local\\rstatmcp-", as.character(digest))
+  } else ""
+  .Call(C_with_record_lock, directory, key, function() force(expr))
+}
+
+owns_record <- function(session) {
+  record <- read_session_record(session$path)
+  identical(session$token, record$token) && isTRUE(session$pid == record$pid)
+}
+
+release_listener <- function(session) {
+  if (session$pid != Sys.getpid()) return(invisible(NULL))
+  if (is.function(session$cancel_release)) session$cancel_release()
+  later::destroy_loop(session$loop)
+  if (!is.null(session$handle)) .Call(C_listener_release, session$handle)
+  .live_state$closing[[session$token]] <- NULL
+}
+
+stop_listener <- function(session = .live_state$session) {
+  if (is.null(session) || session$pid != Sys.getpid() || isTRUE(session$stopped)) return(invisible(NULL))
+  suspendInterrupts({
+    session$stopped <- TRUE
+    if (identical(session, .live_state$session)) .live_state$session <- NULL
+    if (!is.null(session$handle)) .Call(C_listener_stop, session$handle)
+    if (identical(later::current_loop(), session$loop)) {
+      # Release a dispatching loop after its callback has returned.
+      .live_state$closing[[session$token]] <- session
+      session$cancel_release <- later::later(function() release_listener(session),
+                                            loop = later::global_loop())
     } else {
-      resume <- pause_listener()
-      on.exit(resume())
-      call_session_tool(call$name, call[["arguments"]], queue, home, text, deadline = call$reply_by, user = user)
+      release_listener(session)
     }
-    if (dir.exists(exchange)) {
-      answer <- file.path(exchange, "answer.json")
-      tryCatch(write_inbox_json(answer, result, answer_record_limit, text),
-               error = function(error) invisible(NULL))
+    if (dir.exists(dirname(session$path))) {
+      with_session_record(session$path, {
+        if (owns_record(session)) unlink(session$path, expand = FALSE)
+      })
     }
-    return(keep)
-  }
-  TRUE
-}
-
-stop_listener <- function() {
-  if (is.function(.live_state$cancel)) .live_state$cancel()
-  .live_state$cancel <- NULL
-  marker <- .live_state$session$marker
-  if (!is.null(marker)) unlink(marker, expand = FALSE)
-  .live_state$session <- NULL
+  })
   invisible(NULL)
 }
 
-later_timer <- function(poll) function() later::later(poll, delay = 0.5, loop = later::global_loop())
-
-tcl_timer <- function(poll) {
-  id <- NULL
-  # tcltk keeps every callback function, so reuse this one.
-  run <- function() {
-    # Tcl also runs timers while R code is busy. R is idle if the first active call is
-    # the try() that tcltk puts around this function.
-    first <- as.list(sys.call(1L))
-    idle <- identical(first[[1L]], quote(try)) && is.call(first[[2L]]) && identical(first[[2L]][[1L]], run)
-    if (idle) poll() else start()
-    invisible(NULL)
+dispatch_live_call <- function(request, remaining, session, queue, home, ai) {
+  if (session$pid != Sys.getpid()) return(NULL)
+  previous <- .live_state$dispatching
+  .live_state$dispatching <- TRUE
+  on.exit(.live_state$dispatching <- previous)
+  if (is.null(request) || !owns_record(session)) {
+    stop_listener(session)
+    cat(user_text()$session_replaced, "\n", sep = "")
+    return(NULL)
   }
-  start <- function() {
-    id <<- tcltk::tclvalue(tcltk::tcl("after", 500L, run))
-    function() invisible(tcltk::tcl("after", "cancel", id))
+  deadline <- as.numeric(Sys.time()) + remaining
+  if (remaining <= 0 || isTRUE(.live_state$busy)) {
+    return(encode_json(tool_content(ai$session_busy, error = TRUE)))
   }
-  start
+  call <- jsonlite::parse_json(request, simplifyVector = FALSE)
+  name <- call[["name"]]
+  if (!is_json_string(name) || !name %in% tool_names(ai)) {
+    return(encode_json(tool_content(ai$rpc_unknown_tool, error = TRUE)))
+  }
+  resume <- pause_listener()
+  on.exit(resume(), add = TRUE)
+  encode_json(call_session_tool(name, call[["arguments"]], queue, home, ai, deadline = deadline))
 }
 
-listener_timer <- function() {
-  if (requireNamespace("later", quietly = TRUE)) return(later_timer)
-  # Windows can block the compiled code that later needs. R for Windows includes tcltk.
-  if (.Platform$OS.type == "windows" && requireNamespace("tcltk", quietly = TRUE)) return(tcl_timer)
-  NULL
-}
-
-schedule_listener <- function(session, queue, home, timer) {
-  text <- ai_text()
-  poll <- function() {
-    if (!identical(.live_state$session$token, session$token)) return(invisible(NULL))
-    keep <- tryCatch(listen_once(session, queue, home, text),
-                     error = function(error) TRUE, interrupt = function(error) TRUE)
-    if (keep) {
-      .live_state$cancel <- start()
-    } else {
-      stop_listener()
-      cat(user_text()$session_replaced, "\n", sep = "")
-    }
-    invisible(NULL)
-  }
-  start <- timer(poll)
-  .live_state$cancel <- start()
-}
-
-start_listener <- function(inbox, queue, home, text, timer = listener_timer()) {
+start_listener <- function(path, queue, home, text) {
+  if (.live_state$pid != Sys.getpid()) return(invisible(FALSE))
   previous <- .live_state$session
-  if (!is.null(previous) && identical(previous$inbox, inbox) &&
-      identical(read_inbox_session(inbox)$token, previous$token) && file.exists(previous$marker)) {
-    return(invisible(TRUE))
-  }
-  session <- tryCatch(register_live_session(inbox, text), error = function(error) NULL)
-  if (is.null(session)) return(invisible(FALSE))
-  stop_listener()
-  .live_state$session <- session
-  if (!isTRUE(.live_state$has_finalizer)) {
-    reg.finalizer(.live_state, function(state) {
-      marker <- state$session$marker
-      if (!is.null(marker)) unlink(marker, expand = FALSE)
-    }, onexit = TRUE)
-    .live_state$has_finalizer <- TRUE
-  }
-  schedule_listener(session, queue, home, timer)
+  if (!is.null(previous) && identical(previous$path, path) && owns_record(previous) &&
+      isTRUE(.Call(C_listener_running, previous$handle))) return(invisible(TRUE))
+
+  ensure_directory(dirname(path), text)
+  session <- new.env(parent = emptyenv())
+  session$pid <- Sys.getpid()
+  session$path <- path
+  session$token <- paste0(sprintf("%02x", as.integer(openssl::rand_bytes(16L))), collapse = "")
+  session$loop <- create_loop(parent = later::global_loop())
+  ready <- FALSE
+  on.exit(if (!ready) stop_listener(session))
+  ai <- ai_text()
+
+  suspendInterrupts({
+    listener <- .Call(C_listener_start, session$token, session$loop$id,
+                      function(request, remaining) dispatch_live_call(request, remaining, session, queue, home, ai))
+    session$handle <- listener$handle
+    old <- with_session_record(path, {
+      record <- read_session_record(path)
+      current <- list(port = listener$port, token = session$token, pid = session$pid)
+      write_queue_json(path, encode_json(current), text)
+      record
+    })
+    .live_state$session <- session
+    ready <- TRUE
+    if (!is.null(previous)) stop_listener(previous)
+    if (!is.null(old) && !identical(old$token, previous$token)) {
+      .Call(C_listener_retire, old$port, old$token)
+    }
+  })
   invisible(TRUE)
 }
 
 complete_data_session <- function(queue, text, data_dir = tools::R_user_dir(package_name(), "data"),
-                                  inbox = request_inbox(text),
                                   home = os_home(list(platform = desktop_platform(text), text = text))) {
   if (unlink(file.path(data_dir, c("vault", "queue")), recursive = TRUE, expand = FALSE) != 0L) {
     message(text$legacy_cleanup_failed)
@@ -147,14 +140,27 @@ complete_data_session <- function(queue, text, data_dir = tools::R_user_dir(pack
   tryCatch(refresh_chatgpt_runner(data_dir, home, text), error = function(error) {
     message(text$runner_refresh_failed)
   })
-  timer <- listener_timer()
-  status <- if (is.null(timer)) {
-    text$listener_unavailable
-  } else if (start_listener(inbox, queue, home, text, timer)) {
-    text$session_ready
-  } else text$inbox_unavailable
-  cat(status, "\n", sep = "")
+  started <- tryCatch(start_listener(session_record(data_dir), queue, home, text),
+                      error = function(error) FALSE)
+  cat(if (started) text$session_ready else text$listener_unavailable, "\n", sep = "")
   invisible(NULL)
 }
 
+.onLoad <- function(libname, pkgname) {
+  .live_state$pid <- Sys.getpid()
+  .live_state$closing <- list()
+  reg.finalizer(.live_state, function(state) {
+    if (state$pid == Sys.getpid()) {
+      tryCatch(stop_listener(state$session), error = function(error) invisible(NULL))
+      for (session in state$closing) tryCatch(release_listener(session), error = function(error) invisible(NULL))
+    }
+  }, onexit = TRUE)
+}
 .onDetach <- function(libpath) stop_listener()
+.onUnload <- function(libpath) {
+  stop_listener()
+  if (!isTRUE(.live_state$dispatching) && .live_state$pid == Sys.getpid()) {
+    for (session in .live_state$closing) release_listener(session)
+    library.dynam.unload(package_name(), libpath)
+  }
+}

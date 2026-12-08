@@ -24,19 +24,6 @@ r_path_literal <- function(path) {
   paste0('"', paste0(escaped, collapse = ""), '"')
 }
 
-launcher_source <- function(name, package_library, jsonlite_library, locale, text = ai_text()) {
-  template <- system.file("launcher.R.in", package = name, mustWork = TRUE)
-  paste0(paste(c(
-    sprintf('package_name <- "%s"', name),
-    paste("package_library <-", r_path_literal(package_library)),
-    paste("jsonlite_library <-", r_path_literal(jsonlite_library)),
-    sprintf('utf8_locale <- "%s"', locale),
-    paste("launcher_error <-", encodeString(sprintf(text$launcher_failed, name), quote = '"')),
-    "",
-    readLines(template)
-  ), collapse = "\n"), "\n")
-}
-
 desktop_platform <- function(text) {
   switch(Sys.info()[["sysname"]], Windows = "win32", Darwin = "darwin", Linux = "linux",
          stop(text$unsupported_platform, call. = FALSE))
@@ -44,23 +31,19 @@ desktop_platform <- function(text) {
 
 installer_config <- function(text) {
   platform <- desktop_platform(text)
-  locale <- switch(platform, win32 = "", darwin = "en_US.UTF-8", linux = "C.UTF-8")
-  env <- if (nzchar(locale)) list(LANG = locale, LC_ALL = locale) else empty_object()
-  executable <- if (platform == "win32") "Rscript.exe" else "Rscript"
-  command <- file.path(R.home("bin"), executable)
-  if (!file.exists(command)) {
-    stop(text$missing_rscript, call. = FALSE)
-  }
-
   name <- package_name()
-  ai <- ai_text()
-  package_library <- dirname(getNamespaceInfo(asNamespace(name), "path"))
-  jsonlite_library <- dirname(getNamespaceInfo(asNamespace("jsonlite"), "path"))
-  launcher <- launcher_source(name, normalize_directory(package_library),
-                              normalize_directory(jsonlite_library), locale, ai)
+  program <- if (platform == "win32") "rstatmcp-server.exe" else "rstatmcp-server"
+  command <- system.file("bin", .Platform$r_arch, program, package = name)
+  if (!nzchar(command)) stop(text$missing_server, call. = FALSE)
   list(name = name, author = list(name = "junhewk"), platform = platform,
-       text = text, ai = ai, launcher = launcher,
-       command = normalizePath(command, winslash = "/", mustWork = TRUE), env = env)
+       text = text, ai = ai_text(), version = as.character(getNamespaceVersion(name)),
+       catalog = normalize_directory(system.file("ai.json", package = name, mustWork = TRUE)),
+       command = normalize_directory(command))
+}
+
+server_args <- function(config, data_dir) {
+  as.list(c(desktop_path(c(config$catalog, session_record(resolve_directory(data_dir))),
+                        config$platform), config$version))
 }
 
 ensure_directory <- function(path, text) {
@@ -122,7 +105,7 @@ prepare_claude <- function(config, data_dir) {
   text <- config$text
   directory <- file.path(data_dir, "claude")
   ensure_directory(directory, text)
-  entry <- "server/launcher.R"
+  entry <- paste0("server/", basename(config$command))
   manifest <- list(
     manifest_version = "0.3",
     name = config$name,
@@ -132,15 +115,14 @@ prepare_claude <- function(config, data_dir) {
     author = config$author,
     license = "MIT",
     server = list(type = "binary", entry_point = entry, mcp_config = list(
-      command = config$command, args = c("--vanilla", paste0("${__dirname}/", entry)),
-      env = config$env
+      command = desktop_path(config$command, config$platform), args = server_args(config, data_dir)
     )),
     compatibility = list(platforms = list(config$platform))
   )
   entries <- list(manifest.json = charToRaw(enc2utf8(paste0(encode_json(manifest, TRUE), "\n"))))
-  entries[[entry]] <- charToRaw(config$launcher)
+  entries[[entry]] <- read_file_bytes(config$command)
   path <- file.path(directory, paste0(config$name, ".mcpb"))
-  write_atomic(path, stored_zip(entries), text)
+  write_atomic(path, stored_zip(entries, executables = entry), text)
   desktop_path(normalizePath(path, winslash = "/", mustWork = TRUE), config$platform)
 }
 
@@ -217,42 +199,25 @@ catalog_has_plugin <- function(catalog, name, relative, path, text) {
   length(matches) > 0L
 }
 
-chatgpt_runner <- function(config, run_dir) {
-  text <- config$ai
-  rscript <- enc2utf8(config$command)
-  if (config$platform == "win32") {
+chatgpt_runner <- function(config, run_dir, data_dir) {
+  platform <- config$platform
+  program <- c(desktop_path(config$command, platform), unlist(server_args(config, data_dir), use.names = FALSE))
+  if (platform == "win32") {
     filename <- "run.cmd"
     command <- "cmd.exe"
-    args <- list("/d", "/c", desktop_path(file.path(run_dir, filename), config$platform))
-    # Replace ASCII bytes without translating the UTF-8 path to the current locale.
-    rscript <- gsub("/", "\\", rscript, fixed = TRUE, useBytes = TRUE)
-    rscript <- gsub("%", "%%", rscript, fixed = TRUE, useBytes = TRUE)
-    Encoding(rscript) <- "UTF-8"
-    usage <- command_usage('"path\\to\\run.cmd"', text)
-    # ChatGPT sets LC_ALL=C.UTF-8, which R for Windows rejects. Its own default is UTF-8.
-    cleared <- c("LC_ALL", "LC_COLLATE", "LC_CTYPE", "LC_MONETARY", "LC_NUMERIC", "LC_TIME", "LANG")
-    inbox <- request_inbox(config$text, config$platform)
-    if (!is.null(inbox)) {
-      inbox <- paste0('set "RSTATMCP_INBOX=', gsub("%", "%%", enc2utf8(inbox), fixed = TRUE), '"')
-    }
-    script <- paste(c("@echo off", paste("rem", text$stdio_usage),
-                      paste("rem", usage), "setlocal DisableDelayedExpansion", 'set "ERRORLEVEL="',
-                      "chcp 65001 <nul >nul", paste0('set "', cleared, '="'), inbox,
-                      paste0('"', rscript, '" --vanilla "%~dp0launcher.R" %*'),
+    args <- list("/d", "/c", desktop_path(file.path(run_dir, filename), platform))
+    program <- gsub("%", "%%", enc2utf8(program), fixed = TRUE, useBytes = TRUE)
+    Encoding(program) <- "UTF-8"
+    script <- paste(c("@echo off", "setlocal DisableDelayedExpansion", 'set "ERRORLEVEL="',
+                      "chcp 65001 <nul >nul", paste0('"', program, '"', collapse = " "),
                       "exit /b %errorlevel%", ""), collapse = "\r\n")
   } else {
     filename <- "run.sh"
     command <- "/bin/sh"
     args <- list(file.path(run_dir, filename))
-    usage <- command_usage('sh "path/to/run.sh"', text)
-    script <- paste(c(paste("#", text$stdio_usage), paste("#", usage),
-                      'case "$0" in', '  */*) launcher=${0%/*}/launcher.R ;;',
-                      "  *) launcher=./launcher.R ;;", "esac",
-                      paste0("exec ", shQuote(rscript, type = "sh"), ' --vanilla "$launcher" "$@"'), ""),
-                    collapse = "\n")
+    script <- paste0("exec ", paste(shQuote(program, type = "sh"), collapse = " "), "\n")
   }
-  list(filename = filename, command = command, args = args,
-       bytes = charToRaw(enc2utf8(script)), usage = usage)
+  list(filename = filename, command = command, args = args, bytes = charToRaw(enc2utf8(script)))
 }
 
 chatgpt_paths <- function(data_dir, home, name, platform, text) {
@@ -274,22 +239,18 @@ chatgpt_paths <- function(data_dir, home, name, platform, text) {
   list(plugin = folder, run = run_dir, relative = relative)
 }
 
-write_chatgpt_runner <- function(config, run_dir) {
-  runner <- chatgpt_runner(config, run_dir)
-  files <- list("launcher.R" = charToRaw(config$launcher))
-  files[[runner$filename]] <- runner$bytes
-  for (name in names(files)) {
-    path <- file.path(run_dir, name)
-    if (!file.exists(path) || !identical(read_file_bytes(path), files[[name]])) {
-      write_atomic(path, files[[name]], config$text)
-    }
+write_chatgpt_runner <- function(config, run_dir, data_dir) {
+  runner <- chatgpt_runner(config, run_dir, data_dir)
+  path <- file.path(run_dir, runner$filename)
+  if (!file.exists(path) || !identical(read_file_bytes(path), runner$bytes)) {
+    write_atomic(path, runner$bytes, config$text)
   }
   runner
 }
 
 refresh_chatgpt_runner <- function(data_dir, home, text) {
   paths <- chatgpt_paths(data_dir, home, package_name(), desktop_platform(text), text)
-  if (dir.exists(paths$run)) write_chatgpt_runner(installer_config(text), paths$run)
+  if (dir.exists(paths$run)) write_chatgpt_runner(installer_config(text), paths$run, data_dir)
   invisible(NULL)
 }
 
@@ -309,7 +270,7 @@ prepare_chatgpt <- function(config, data_dir, home) {
   # The cached plugin points to the runner here across R upgrades.
   ensure_directory(run_dir, text)
   run_dir <- normalize_directory(run_dir)
-  runner <- write_chatgpt_runner(config, run_dir)
+  runner <- write_chatgpt_runner(config, run_dir, data_dir)
 
   metadata <- file.path(folder, ".codex-plugin")
   skill_dir <- file.path(folder, "skills", name)
@@ -317,7 +278,7 @@ prepare_chatgpt <- function(config, data_dir, home) {
   ensure_directory(skill_dir, text)
   version <- installer_version(run_dir, text)
   server <- list(type = "stdio", command = runner$command, args = runner$args,
-                 env = config$env, startup_timeout_sec = 10L)
+                 startup_timeout_sec = 10L)
   plugin <- list(name = name, version = version, description = ai$description,
                  author = config$author, license = "MIT",
                  mcpServers = "./.mcp.json", skills = "./skills/",
@@ -326,8 +287,7 @@ prepare_chatgpt <- function(config, data_dir, home) {
                                   defaultPrompt = list(ai$default_prompt)))
   skill <- paste(c("---", paste("name:", name),
                    paste("description:", ai$skill_description),
-                   "---", "", ai$skill_instructions, ai$language_rule, "", ai$command_hint,
-                   "", "```", runner$usage, "```", ""), collapse = "\n")
+                   "---", "", ai$skill_instructions, ai$language_rule, ""), collapse = "\n")
   write_json_file(file.path(folder, ".mcp.json"),
                   list(mcpServers = structure(list(server), names = name)), text)
   write_atomic(file.path(skill_dir, "SKILL.md"), charToRaw(enc2utf8(skill)), text)

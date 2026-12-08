@@ -1,3 +1,9 @@
+# rstatmcp 0.4.0
+
+- The compiled MCP server lists tools without starting R and uses a local socket to reach the open R session for tool calls.
+- Saving a dataset starts the listener. The newest listening session receives requests, and the listener stops when the session closes or the package is detached.
+- Use the registered tools in ChatGPT Work or Claude Cowork. Saving a dataset refreshes the ChatGPT launcher, and `connect("Claude")` updates the Claude bundle.
+
 # rstatmcp 0.3.3
 
 - The ChatGPT plugin registers its MCP server with an absolute runner path and no working-directory setting so Work can discover the tools.

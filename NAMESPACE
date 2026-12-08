@@ -1,3 +1,6 @@
+useDynLib(rstatmcp, .registration = TRUE, .fixes = "C_")
+importFrom(later, create_loop)
+importFrom(Rcpp, evalCpp)
 export(add_data)
 export(connect)
 export(practice_data)

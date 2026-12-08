@@ -3,7 +3,7 @@ package_ns <- asNamespace("rstatmcp")
 text <- package_ns$user_text("en")
 ai <- package_ns$ai_text()
 
-tools <- package_ns$tool_definitions(ai)
+tools <- ai$tools
 names(tools) <- vapply(tools, "[[", character(1L), "name")
 for (tool in tools) {
   stopifnot(nchar(enc2utf8(package_ns$encode_json(tool$inputSchema)), type = "bytes") < 5000L)

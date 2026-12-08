@@ -1,32 +1,4 @@
-object_schema <- function(properties = empty_object()) {
-  schema <- list(type = "object", properties = properties, additionalProperties = FALSE)
-  if (length(properties)) schema$required <- as.list(names(properties))
-  schema
-}
-
-tool_names <- function(text) names(text$tool_descriptions)
-
-tool_definitions <- function(text) {
-  code <- list(type = "string", minLength = 1L, maxLength = 30000L)
-  packages <- list(type = "array", items = list(type = "string", pattern = "^[A-Za-z][A-Za-z0-9.]*[A-Za-z0-9]$"))
-  schemas <- list(
-    describe_data = object_schema(),
-    try_code = object_schema(list(title = list(type = "string", minLength = 1L, description = text$practice_title),
-                                  code = code)),
-    request_packages = object_schema(list(packages = c(packages, list(minItems = 1L)))),
-    request_run = object_schema(list(code = code, summary = list(type = "string", maxLength = 500L),
-                                     packages = packages)),
-    get_status = object_schema(list(id = list(type = "integer", minimum = 1L,
-                                              maximum = .Machine$integer.max)))
-  )
-  lapply(tool_names(text), function(name) {
-    description <- text$tool_descriptions[[name]]
-    if (name %in% c("try_code", "request_run")) description <- paste(description, text$code_rules)
-    read_only <- name %in% c("describe_data", "get_status")
-    list(name = name, description = description, inputSchema = schemas[[name]],
-         annotations = list(readOnlyHint = read_only, openWorldHint = FALSE, destructiveHint = FALSE))
-  })
-}
+tool_names <- function(text) vapply(text$tools, "[[", character(1L), "name")
 
 tool_content <- function(message, error = FALSE) {
   result <- list(content = list(list(type = "text", text = message)))

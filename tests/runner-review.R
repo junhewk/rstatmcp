@@ -111,7 +111,6 @@ check_worker <- function(root) {
 check_review <- function(root) {
   storage <- file.path(root, "storage")
   queue <- file.path(storage, "queue")
-  inbox <- file.path(root, "inbox")
   home <- file.path(root, "review home")
   private_folder <- file.path(root, "PRIVATE_CSV_FOLDER")
   private_name <- "PRIVATE_CSV_FILENAME.csv"
@@ -131,17 +130,10 @@ check_review <- function(root) {
   dataset_id <- dataset$id
   stopifnot(!exists(".data_session", envir = package_ns, inherits = FALSE))
 
-  live <- package_ns$register_live_session(inbox, text)
   wire <- character()
-  exchange_contents <- character()
   tool <- function(name, arguments = NULL, text_only = TRUE, error = FALSE) {
-    console <- utils::capture.output(result <- package_ns$relay_call(name, arguments, inbox, ai,
-      sleep = function(delay) {
-        stopifnot(package_ns$listen_once(live, queue, home, ai, user = text))
-        paths <- list.files(inbox, pattern = "\\.json$", full.names = TRUE, recursive = TRUE)
-        exchange_contents <<- c(exchange_contents, vapply(paths, package_ns$read_json_text, character(1L)))
-      }))
-    wire <<- c(wire, package_ns$wire_json(list(result = result)))
+    console <- utils::capture.output(result <- package_ns$call_session_tool(name, arguments, queue, home, ai, user = text))
+    wire <<- c(wire, package_ns$encode_json(list(result = result)))
     stopifnot(identical(isTRUE(result$isError), error))
     if (name == "request_run" && !error) {
       stopifnot(length(console) == 2L, identical(console[[2L]], text$review_requests))
@@ -275,15 +267,15 @@ check_review <- function(root) {
                                      outcomes$declined, outcomes$done, outcomes$failed)),
             identical(package_ns$audit_row(c("=A1", " +A1", "-A1", "@A1")),
                       "\"'=A1\",\"' +A1\",\"'-A1\",\"'@A1\"\r\n"))
-  stored <- list.files(c(storage, inbox), all.files = TRUE, recursive = TRUE, full.names = TRUE)
+  stored <- list.files(storage, all.files = TRUE, recursive = TRUE, full.names = TRUE)
   results_files <- list.files(results, all.files = TRUE, recursive = TRUE, full.names = TRUE)
   for (secret in c(marker, "PRIVATE_ROW_", "PRIVATE_RARE_CATEGORY", password)) {
-    stopifnot(!any(grepl(secret, c(wire, exchange_contents), fixed = TRUE, useBytes = TRUE)),
+    stopifnot(!any(grepl(secret, wire, fixed = TRUE, useBytes = TRUE)),
               !any(vapply(stored, function(file) {
                 length(grepRaw(secret, package_ns$read_file_bytes(file), fixed = TRUE)) > 0L
               }, logical(1L))))
   }
-  stopifnot(!any(grepl(real_png, c(wire, exchange_contents), fixed = TRUE)))
+  stopifnot(!any(grepl(real_png, wire, fixed = TRUE)))
   for (secret in c(basename(private_folder), private_name)) {
     stopifnot(!any(grepl(secret, wire, fixed = TRUE, useBytes = TRUE)),
               !any(vapply(c(stored, results_files), function(file) {

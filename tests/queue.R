@@ -65,7 +65,7 @@ writeLines(c(
   'ns$log_review(home, item, "run", "done", text, result$number)',
   paste0("writeLines(queue, ", values[[2L]], ")")
 ), script, useBytes = TRUE)
-command <- package_ns$installer_config(text)$command
+command <- file.path(R.home("bin"), if (.Platform$OS.type == "windows") "Rscript.exe" else "Rscript")
 status <- system2(command, c("--vanilla", shQuote(script)), stdout = output, stderr = errors, timeout = 15L)
 if (status != 0L) stop(paste(readLines(errors, warn = FALSE), collapse = "\n"), call. = FALSE)
 stopifnot(!dir.exists(readLines(payload)), dir.exists(result$output),

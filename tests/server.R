@@ -1,242 +1,244 @@
+Sys.unsetenv("R_TESTS")
 library(rstatmcp)
-package_ns <- asNamespace("rstatmcp")
-text <- package_ns$ai_text()
-config <- package_ns$installer_config(package_ns$user_text("en"))
 
-request <- function(id, method, params) {
-  message <- list(jsonrpc = "2.0", method = method)
-  if (!missing(id)) {
-    message <- c(message, list(id = id))
-  }
-  if (!missing(params)) {
-    message <- c(message, list(params = params))
-  }
-  package_ns$encode_json(message)
+ns <- asNamespace("rstatmcp")
+text <- ns$user_text("en")
+ai <- ns$ai_text()
+config <- ns$installer_config(text)
+windows <- .Platform$OS.type == "windows"
+quoted <- function(value) shQuote(value, type = if (windows) "cmd" else "sh")
+utf8 <- isTRUE(l10n_info()[["UTF-8"]])
+root <- tempfile(if (utf8) "\ud55c\uae00 MCP " else "MCP ")
+stopifnot(dir.create(root), is.null(ns$.live_state$session))
+root <- ns$normalize_directory(root)
+
+request <- function(id, method, params = NULL) {
+  value <- list(jsonrpc = "2.0", id = id, method = method)
+  if (!is.null(params)) value$params <- params
+  ns$encode_json(value)
 }
-
-initialize <- function(id, version) {
-  request(id, "initialize", list(protocolVersion = version, capabilities = package_ns$empty_object(),
-                                 clientInfo = list(name = "install-test", version = "1.0.0")))
+call <- function(id, name, arguments = NULL) {
+  request(id, "tools/call", list(name = name, arguments = arguments))
 }
+message_text <- function(reply) reply$result$content[[1L]]$text
 
-check_stream <- function(root, command, args) {
-  input <- file.path(root, "stdin.fifo")
-  output <- file.path(root, "live.stdout")
-  errors <- file.path(root, "live.stderr")
-  stopifnot(system2("mkfifo", shQuote(input)) == 0L)
-  deadline <- Sys.time() + 3
-  stopifnot(system2(command, args, stdin = input, stdout = output, stderr = errors,
-                    wait = FALSE) == 0L)
-
-  writer <- NULL
-  while (is.null(writer) && Sys.time() < deadline) {
-    writer <- suppressWarnings(tryCatch(fifo(input, open = "wb", blocking = FALSE),
-                                        error = function(error) NULL))
-    if (is.null(writer)) {
-      Sys.sleep(0.02)
-    }
-  }
-  stopifnot(!is.null(writer))
-  on.exit(close(writer))
-  writeBin(charToRaw(paste0(initialize(1L, "2024-11-05"), "\n")), writer)
-  flush(writer)
-
-  repeat {
-    if (file.exists(output)) {
-      bytes <- readBin(output, "raw", n = file.size(output))
-      if (as.raw(10L) %in% bytes) {
-        break
-      }
-    }
-    if (Sys.time() >= deadline) {
-      stop("The server did not answer while stdin was open.")
-    }
-    Sys.sleep(0.02)
-  }
-  live <- jsonlite::parse_json(rawToChar(bytes), simplifyVector = FALSE)
-  stopifnot(live$id == 1L, identical(live$result$protocolVersion, "2024-11-05"))
-}
-
-check_server <- function() {
-  quote <- if (.Platform$OS.type == "windows") "'quote'" else "'single' \"double\""
-  directory_name <- if (isTRUE(l10n_info()[["UTF-8"]])) "\ud55c\uae00" else "stdio"
-  root <- tempfile(paste0(directory_name, " ", quote, " "))
-  package_lib <- file.path(root, "R package library")
-  jsonlite_lib <- file.path(root, "JSON library")
-  stopifnot(dir.create(package_lib, recursive = TRUE), dir.create(jsonlite_lib))
-  stopifnot(file.copy(getNamespaceInfo(package_ns, "path"), package_lib, recursive = TRUE),
-            file.copy(getNamespaceInfo(asNamespace("jsonlite"), "path"), jsonlite_lib,
-                      recursive = TRUE))
-
-  env_names <- c("LANG", "LC_ALL", "LC_CTYPE")
-  original <- Sys.getenv(env_names, unset = NA_character_)
-  on.exit({
-    present <- !is.na(original)
-    if (any(present)) {
-      do.call(Sys.setenv, as.list(original[present]))
-    }
-    Sys.unsetenv(env_names[!present])
-  })
-  Sys.unsetenv(env_names)
-
-  locale <- if (config$platform == "win32") "" else config$env$LANG
-  script <- file.path(root, "launcher.R")
-  launcher <- package_ns$launcher_source(config$name, package_lib, jsonlite_lib, locale)
-  stopifnot(endsWith(launcher, "server()\n"))
-  launcher <- paste0(substr(launcher, 1L, nchar(launcher) - nchar("server()\n")),
-                     'stopifnot(!any(c("openssl", "later") %in% loadedNamespaces()))', "\n",
-                     "server(inbox = NULL)\n",
-                     'stopifnot(!any(c("openssl", "later") %in% loadedNamespaces()))', "\n")
-  stopifnot(all(as.integer(charToRaw(launcher)) < 128L))
-  env_check <- 'stopifnot(all(is.na(Sys.getenv(c("LANG", "LC_ALL"), unset = NA_character_))))\n'
-  writeBin(charToRaw(paste0(env_check, launcher)), script)
-  args <- c("--vanilla", shQuote(script))
-
-  # The desktop apps pipeline discovery immediately after initialize.
-  short <- c(
-    initialize(1L, "2024-11-05"),
-    request(method = "notifications/initialized"),
-    request(2L, "tools/list"),
-    request(3L, "prompts/list"),
-    request(4L, "resources/list"),
-    request(5L, "tools/call", list(name = "describe_data", arguments = package_ns$empty_object()))
-  )
-  bad <- c("", " \t\r", "{broken", "[]", paste0("[", request(1L, "ping"), "]"), "true", "null",
-           request(NULL, "ping"), request(method = "ping"), request(1.5, "ping"),
-           request(6L, "tools/call", list(name = "other")),
-           request(7L, "tools/call", 7L),
-           request(strrep("x", 257L * 1024L), "ping"))
-  versions <- c("2025-03-26", "2025-06-18", "2025-11-25", "1900-01-01")
-  later <- vapply(seq_along(versions), function(index) {
-    initialize(index + 7L, versions[[index]])
-  }, character(1L))
-  null_arguments <- paste0('{"jsonrpc":"2.0","id":"null-arguments","method":"tools/call",',
-                           '"params":{"name":"describe_data","arguments":null}}')
-  large_ids <- c("2147483648", "9007199254740991", "9007199254740992", "-9007199254740992")
-  methods <- c("ping", "ping", "ping", "unknown")
-  large_requests <- paste0('{"jsonrpc":"2.0","method":"', methods, '","id":', large_ids, "}")
-  no_data_tools <- c("try_code", "request_packages", "request_run", "get_status")
-  no_data <- vapply(no_data_tools, function(name) {
-    request(name, "tools/call", list(name = name))
-  }, character(1L))
-  unicode_id <- "\ud55c\uae00 \U0001f9ea"
-  last <- paste0('{"jsonrpc":"2.0","method":"ping","id":"', unicode_id, '"}')
-  stopifnot(any(as.integer(charToRaw(last)) >= 128L))
-  long_id <- strrep("x", 70L * 1024L)
-  followups <- c(later, null_arguments, large_requests, no_data, request(long_id, "ping"), last)
-  bytes <- c(charToRaw(paste0(paste(c(short, bad), collapse = "\n"), "\n")),
-             as.raw(c(0xff, 0x0a, 0x00, 0x0a)),
-             charToRaw(enc2utf8(paste(followups, collapse = "\r\n"))))
-  input <- file.path(root, "stdin")
-  output <- file.path(root, "stdout")
-  errors <- file.path(root, "stderr")
+run_server <- function(lines, data_dir, wait = TRUE) {
+  input <- tempfile(tmpdir = root)
+  output <- tempfile(tmpdir = root)
+  errors <- tempfile(tmpdir = root)
+  bytes <- if (is.raw(lines)) lines else charToRaw(enc2utf8(paste0(paste(lines, collapse = "\n"), "\n")))
   writeBin(bytes, input)
+  args <- quoted(unlist(ns$server_args(config, data_dir), use.names = FALSE))
   status <- system2(config$command, args, stdin = input, stdout = output, stderr = errors,
-                    timeout = 20L)
-  if (status != 0L) {
-    stop(paste(readLines(errors, warn = FALSE), collapse = "\n"))
+                    wait = wait, timeout = if (wait) 60L else 0L)
+  collect <- function() {
+    if (!wait && status == 0L) {
+      await(function() {
+        if (!file.exists(output)) return(FALSE)
+        bytes <- readBin(output, "raw", n = file.size(output))
+        length(bytes) > 0L && tail(bytes, 1L) == as.raw(10L)
+      }, errors)
+    }
+    if (status != 0L || file.size(errors) != 0) {
+      stop(paste(c("MCP server failed.", readLines(errors, warn = FALSE)), collapse = "\n"), call. = FALSE)
+    }
+    replies <- readLines(output, encoding = "UTF-8")
+    list(lines = replies, messages = lapply(replies, jsonlite::parse_json, simplifyVector = FALSE))
   }
-  wire <- readBin(output, "raw", n = file.size(output))
-  stopifnot(length(wire) > 0L, all(as.integer(wire) < 128L), tail(wire, 1L) == as.raw(10L),
-            file.size(errors) == 0L)
-  lines <- readLines(output)
-  stopifnot(any(grepl("\\ud83e\\uddea", lines, fixed = TRUE)))
-  replies <- lapply(lines, jsonlite::parse_json, simplifyVector = FALSE)
-
-  codes <- c(-32700L, rep(-32600L, 6L), -32602L, -32602L, rep(-32700L, 3L))
-  stopifnot(length(replies) == 5L + length(codes) + length(followups),
-            all(vapply(replies, function(reply) identical(reply$jsonrpc, "2.0"), logical(1))))
-  first <- replies[1:5]
-  stopifnot(all(vapply(first, function(reply) is.numeric(reply$id), logical(1))),
-            identical(vapply(first, function(reply) as.integer(reply$id), integer(1)), 1:5))
-  hello <- first[[1L]]$result
-  stopifnot(identical(hello$protocolVersion, "2024-11-05"),
-            identical(hello$capabilities$tools, package_ns$empty_object()),
-            identical(hello$serverInfo$name, config$name),
-            identical(hello$instructions,
-                      paste(text$instructions, text$language_rule, text$practice_rule, text$pick_rule)),
-            first[[3L]]$error$code == -32601L, first[[4L]]$error$code == -32601L)
-  listed <- first[[2L]]$result$tools
-  names(listed) <- vapply(listed, "[[", character(1L), "name")
-  run <- listed$request_run
-  schema_sizes <- vapply(listed, function(tool) {
-    nchar(enc2utf8(package_ns$encode_json(tool$inputSchema)), type = "bytes")
-  }, integer(1L))
-  stopifnot(identical(names(listed), c("describe_data", "try_code",
-                                     "request_packages", "request_run", "get_status")),
-            isTRUE(listed$describe_data$annotations$readOnlyHint),
-            identical(listed$describe_data$inputSchema$properties, package_ns$empty_object()),
-            identical(run$annotations$readOnlyHint, FALSE),
-            identical(run$annotations$destructiveHint, FALSE),
-            all(vapply(listed, function(tool) identical(tool$annotations$openWorldHint, FALSE), logical(1L))),
-            identical(run$inputSchema$required, list("code", "summary", "packages")),
-            run$inputSchema$properties$summary$maxLength == 500L,
-            run$inputSchema$properties$code$maxLength == 30000L,
-            identical(run$inputSchema$properties$packages$type, "array"),
-            all(schema_sizes < 4800L))
-  content <- first[[5L]]$result$content
-  stopifnot(isTRUE(first[[5L]]$result$isError),
-            identical(content, list(list(type = "text", text = text$no_live_session))))
-
-  invalid <- replies[5L + seq_along(codes)]
-  stopifnot(identical(vapply(invalid, function(reply) as.integer(reply$error$code), integer(1)), codes),
-            all(vapply(invalid[c(1:7, 10:12)], function(reply) {
-              "id" %in% names(reply) && is.null(reply$id)
-            }, logical(1))))
-  newer <- replies[5L + length(codes) + seq_along(versions)]
-  stopifnot(identical(vapply(newer, function(reply) reply$result$protocolVersion, character(1)),
-                      c(versions[1:3], "2025-11-25")))
-  null_index <- 5L + length(codes) + length(versions) + 1L
-  null_reply <- replies[[null_index]]
-  stopifnot(identical(null_reply$id, "null-arguments"), identical(null_reply$result$content, content))
-  large_indices <- null_index + seq_along(large_ids)
-  stopifnot(all(vapply(seq_along(large_ids), function(index) {
-    grepl(paste0('"id":', large_ids[[index]], "[,}]"), lines[[large_indices[[index]]]])
-  }, logical(1L))), replies[[tail(large_indices, 1L)]]$error$code == -32601L)
-  for (index in seq_along(no_data_tools)) {
-    reply <- replies[[null_index + length(large_ids) + index]]
-    stopifnot(identical(reply$id, no_data_tools[[index]]),
-              isTRUE(reply$result$isError), identical(reply$result$content, content))
-  }
-  pong <- replies[[length(replies)]]
-  stopifnot(identical(replies[[length(replies) - 1L]]$id, long_id),
-            identical(pong$id, unicode_id), identical(pong$result, package_ns$empty_object()))
-
-  # Unix FIFOs let the test hold the child's stdin open until it receives a reply.
-  if (.Platform$OS.type != "windows" && nzchar(Sys.which("mkfifo"))) {
-    check_stream(root, config$command, args)
-  }
-
-  missing <- file.path(root, "missing library")
-  broken_script <- file.path(root, "broken.R")
-  writeBin(charToRaw(package_ns$launcher_source(config$name, missing, missing, locale)), broken_script)
-  status <- system2(config$command, c("--vanilla", shQuote(broken_script)),
-                    stdin = input, stdout = output, stderr = errors, timeout = 20L)
-  stopifnot(status != 0L, file.size(output) == 0L, length(readLines(errors)) == 1L)
+  if (wait) collect() else collect
 }
 
-check_handler_output <- function() {
-  handle <- package_ns$handle_mcp_line
-  environment(handle) <- list2env(list(dispatch_mcp = function(request, text, server_info, inbox) {
-    cat("Printed by the handler\n")
-    list(jsonrpc = "2.0", id = request$id, result = package_ns$empty_object())
-  }), parent = package_ns)
-  printed <- utils::capture.output(reply <- handle(charToRaw(request(1L, "ping")), text, list()))
-  stopifnot(length(printed) == 0L, reply$id == 1L)
+discovery <- run_server(c(
+  request(1L, "initialize", list(protocolVersion = "2024-11-05")),
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+  request(2L, "tools/list"),
+  request("\ud55c\uae00 \U0001f9ea", "ping"),
+  '{"jsonrpc":"2.0","id":9007199254740992,"method":"ping"}',
+  '{"jsonrpc":"2.0","id":9007199254740993,"method":"ping"}',
+  call(3L, "describe_data"),
+  '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"other"}}',
+  "{broken",
+  strrep("x", 256L * 1024L + 1L),
+  request(5L, "ping")
+), root)
+replies <- discovery$messages
+hello <- replies[[1L]]$result
+stopifnot(length(replies) == 10L,
+          identical(hello$protocolVersion, "2024-11-05"),
+          identical(hello$serverInfo, list(name = "rstatmcp", version = "0.4.0")),
+          identical(hello$capabilities$tools, ns$empty_object()),
+          grepl(ai$language_rule, hello$instructions, fixed = TRUE),
+          identical(replies[[2L]]$result$tools, ai$tools),
+          identical(replies[[3L]]$id, "\ud55c\uae00 \U0001f9ea"),
+          grepl('"id":9007199254740992,', discovery$lines[[4L]], fixed = TRUE),
+          grepl('"id":9007199254740993,', discovery$lines[[5L]], fixed = TRUE),
+          isTRUE(replies[[6L]]$result$isError), identical(message_text(replies[[6L]]), ai$no_live_session),
+          replies[[7L]]$error$code == -32602L,
+          replies[[8L]]$error$code == -32700L,
+          identical(replies[[9L]]$error$message, ai$rpc_line_limit),
+          identical(replies[[10L]]$result, ns$empty_object()))
+
+rscript <- file.path(R.home("bin"), if (windows) "Rscript.exe" else "Rscript")
+lib <- dirname(getNamespaceInfo(ns, "path"))
+value <- ns$r_path_literal
+plots <- capabilities("png") && (capabilities("cairo") || windows || config$platform == "darwin")
+
+await <- function(ready, errors, timeout = 15) {
+  deadline <- Sys.time() + timeout
+  while (!ready()) {
+    if (Sys.time() >= deadline) {
+      stop(paste(c("The test R session did not respond.", readLines(errors, warn = FALSE)), collapse = "\n"),
+           call. = FALSE)
+    }
+    Sys.sleep(0.05)
+  }
 }
 
-check_handler_output()
-check_server()
+start_test_session <- function(directory) {
+  stopifnot(dir.create(directory))
+  script <- file.path(directory, "session.R")
+  stdout <- file.path(directory, "session.stdout")
+  stderr <- file.path(directory, "session.stderr")
+  record <- ns$session_record(directory)
+  writeLines(c(
+    paste0("invisible(Sys.setlocale('LC_CTYPE', ", value(Sys.getlocale("LC_CTYPE")), "))"),
+    paste0(".libPaths(c(", value(lib), ", .libPaths()))"),
+    "library(rstatmcp)",
+    'ns <- asNamespace("rstatmcp")',
+    'options(rstatmcp.language = "en")',
+    'stopifnot(is.null(ns$.live_state$session))',
+    'text <- ns$user_text("en")',
+    paste0("home <- ", value(directory)),
+    'path <- ns$session_record(home)',
+    'queue <- ns$queue_directory()',
+    'columns <- list(score = list(type = "number", digits = 0L, range = list(1, 9)))',
+    'columns[["\\ud55c\\uae00"]] <- columns$score',
+    'grDevices::pdf(file.path(home, "device.pdf"))',
+    'grDevices::dev.control(displaylist = "enable")',
+    'if (capabilities("cairo")) options(bitmapType = "cairo")',
+    'save <- FALSE',
+    'add <- add_data',
+    'environment(add) <- list2env(list(interactive = function() TRUE,',
+    '  add_data_file = function(queue, text) {',
+    '    if (!save) return(NULL)',
+    '    ns$write_dataset(list(id = "socket-test", columns = columns), queue, text)',
+    '    TRUE',
+    '  }, complete_data_session = function(queue, text) {',
+    '    ns$complete_data_session(queue, text, data_dir = home, home = home)',
+    '  }), parent = ns)',
+    'add()',
+    'stopifnot(is.null(ns$.live_state$session), !file.exists(path))',
+    'save <- TRUE',
+    'add()',
+    'stopifnot(!is.null(ns$.live_state$session), file.exists(path))',
+    'stopifnot(file.create(file.path(home, "ready")))',
+    'deadline <- Sys.time() + 85',
+    'while (!file.exists(file.path(home, "stop")) && Sys.time() < deadline) {',
+    '  if (file.exists(file.path(home, "busy"))) {',
+    '    resume <- ns$pause_listener()',
+    '    file.remove(file.path(home, "busy"))',
+    '    later::run_now(timeoutSecs = 5, loop = later::global_loop())',
+    '    resume()',
+    '  } else later::run_now(timeoutSecs = 0.1, loop = later::global_loop())',
+    '  flush(stdout())',
+    '}',
+    'invisible(grDevices::dev.off())'
+  ), script, useBytes = TRUE)
+  stopifnot(system2(rscript, c("--vanilla", quoted(script)), stdout = stdout, stderr = stderr, wait = FALSE) == 0L)
+  await(function() file.exists(file.path(directory, "ready")), stderr)
+  list(directory = directory, record = record, stdout = stdout, stderr = stderr)
+}
 
-local({
-  script <- tempfile(fileext = ".R")
-  output <- tempfile()
-  errors <- tempfile()
-  package_lib <- dirname(getNamespaceInfo(package_ns, "path"))
-  writeLines(c(paste0(".libPaths(c(", package_ns$r_path_literal(package_lib), ", .libPaths()))"),
-               "library(rstatmcp)",
-               'stopifnot(!any(c("openssl", "later") %in% loadedNamespaces()))',
-               'stopifnot(is.null(asNamespace("rstatmcp")$.live_state$session))'), script, useBytes = TRUE)
-  stopifnot(system2(config$command, c("--vanilla", shQuote(script)), stdout = output, stderr = errors,
-                    timeout = 15L) == 0L, file.size(output) == 0L, file.size(errors) == 0L)
-})
+test_live_session <- function() {
+  live <- start_test_session(file.path(root, "live"))
+  on.exit(invisible(file.create(file.path(live$directory, "stop"))))
+  session <- ns$read_session_record(live$record)
+  stopifnot(setequal(names(session), c("port", "token", "pid")))
+  if (!windows) stopifnot(file.mode(live$record) == as.octmode("0600"))
+  title <- if (utf8) "\ubd84\uc11d" else "Scores"
+  code <- if (plots) "nrow(data)\r\nplot(1:3)" else "nrow(data)\r\ninvisible(data)"
+  responses <- run_server(c(call(1L, "describe_data"), call(2L, "try_code", list(title = title, code = code)),
+                            call(3L, "describe_data")), live$directory)$messages
+  stopifnot(length(responses) == 3L, all(!vapply(responses, function(item) isTRUE(item$result$isError), logical(1L))),
+            grepl("\ud55c\uae00", message_text(responses[[1L]]), fixed = TRUE),
+            identical(message_text(responses[[1L]]), message_text(responses[[3L]])),
+            grepl("[1] 200", message_text(responses[[2L]]), fixed = TRUE))
+  practice <- file.path(live$directory, "rstatmcp-results", "practice")
+  folder <- file.path(practice, paste0("01_", title))
+  stopifnot(identical(ns$read_json_text(file.path(folder, "practice.R")), gsub("\r\n", "\n", code, fixed = TRUE)))
+  if (plots) {
+    image <- responses[[2L]]$result$content[[2L]]
+    stopifnot(identical(image$mimeType, "image/png"),
+              identical(head(jsonlite::base64_dec(image$data), 8L), as.raw(c(137, 80, 78, 71, 13, 10, 26, 10))))
+  }
+
+  # A connected peer with a different token cannot get a tool onto R's main thread.
+  wrong <- file.path(root, "wrong-token")
+  stopifnot(dir.create(wrong))
+  rejected <- session
+  rejected$token <- if (session$token == strrep("0", 32L)) strrep("1", 32L) else strrep("0", 32L)
+  ns$write_queue_json(ns$session_record(wrong), ns$encode_json(rejected), text)
+  probe <- call(4L, "try_code", list(title = "Should not run", code = "stop('unexpected call')"))
+  refusal <- run_server(probe, wrong)$messages[[1L]]
+  stopifnot(isTRUE(refusal$result$isError), identical(message_text(refusal), ai$session_busy),
+            identical(list.files(practice), basename(folder)))
+
+  busy_file <- file.path(live$directory, "busy")
+  stopifnot(file.create(busy_file))
+  await(function() !file.exists(busy_file), live$stderr)
+  busy <- run_server(probe, live$directory)$messages[[1L]]
+  stopifnot(isTRUE(busy$result$isError), identical(message_text(busy), ai$session_busy),
+            identical(list.files(practice), basename(folder)))
+
+  # Launch a second server while the first call is running in R.
+  slow <- list(title = "Concurrent call",
+               code = "invisible(file.create('started')); Sys.sleep(2); nrow(data)")
+  first <- run_server(call(7L, "try_code", slow), live$directory, wait = FALSE)
+  await(function() file.exists(file.path(practice, "02_Concurrent call", "started")), live$stderr)
+  second <- run_server(call(8L, "describe_data"), live$directory)$messages[[1L]]
+  earlier <- first()$messages[[1L]]
+  stopifnot(!isTRUE(earlier$result$isError), grepl("[1] 200", message_text(earlier), fixed = TRUE),
+            !isTRUE(second$result$isError), identical(message_text(second), message_text(responses[[1L]])))
+
+  # Exercise a clean shutdown with a call still in progress.
+  closer <- "get('stop_listener', envir = asNamespace('rstatmcp'))()"
+  gone <- run_server(call(5L, "try_code", list(title = "Close session", code = closer)), live$directory)$messages[[1L]]
+  stopifnot(isTRUE(gone$result$isError), identical(message_text(gone), ai$session_busy))
+  await(function() !file.exists(live$record), live$stderr)
+  missing <- run_server(call(6L, "describe_data"), live$directory)$messages[[1L]]
+  stopifnot(identical(message_text(missing), ai$no_live_session))
+}
+
+test_replacement <- function() {
+  live <- start_test_session(file.path(root, "replace"))
+  on.exit({
+    ns$stop_listener()
+    invisible(file.create(file.path(live$directory, "stop")))
+  })
+  old <- ns$read_session_record(live$record)
+  queue <- file.path(root, "replacement-queue")
+  stopifnot(ns$start_listener(live$record, queue, root, text))
+  current <- ns$read_session_record(live$record)
+  stopifnot(current$pid == Sys.getpid(), !identical(current$token, old$token))
+  await(function() text$session_replaced %in% readLines(live$stdout, warn = FALSE), live$stderr)
+  stopifnot(identical(ns$read_session_record(live$record), current))
+  if (identical(Sys.info()[["sysname"]], "Linux")) {
+    child <- parallel::mcparallel({
+      ns$stop_listener()
+      !ns$start_listener(live$record, queue, root, text)
+    })
+    stopifnot(isTRUE(parallel::mccollect(child)[[1L]]), identical(ns$read_session_record(live$record), current))
+  }
+  ns$stop_listener()
+  stopifnot(!file.exists(live$record))
+}
+
+test_exit_cleanup <- function() {
+  live <- start_test_session(file.path(root, "exit"))
+  stopifnot(file.exists(live$record), file.create(file.path(live$directory, "stop")))
+  await(function() !file.exists(live$record), live$stderr)
+}
+
+test_live_session()
+test_replacement()
+test_exit_cleanup()

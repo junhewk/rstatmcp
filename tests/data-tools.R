@@ -166,7 +166,7 @@ call <- package_ns$call_session_tool
 environment(call) <- list2env(list(request_run = request_run), parent = package_ns)
 call_tool <- function(name, arguments = NULL) {
   response <- call(name, arguments, queue, root, ai, user = text)
-  wire <<- c(wire, package_ns$wire_json(list(result = response)))
+  wire <<- c(wire, package_ns$encode_json(list(result = response)))
   response
 }
 message_text <- function(result) result$content[[1L]]$text

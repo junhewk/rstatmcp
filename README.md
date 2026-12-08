@@ -10,9 +10,11 @@ add_data()
 review()
 ```
 
+On Windows, quit Claude and ChatGPT before updating the package.
+
 In RStudio, use `connect()` to install the local connection for ChatGPT Work or Claude Cowork. When connecting to ChatGPT, confirm the update to `~/.agents/plugins/marketplace.json`. Then use `add_data()` to choose a CSV and save the columns you want the AI to see. Ask the app to call `describe_data` and practice an analysis. After the app queues a request, use `review()` to decide whether to run it on the real data.
 
-The listener runs while the R session is open. Saving with `add_data()` allows AI practice code to run and create variables in that session. Results are saved under `~/rstatmcp-results`, with practice files in `practice` and review history in `log.csv`. Use `practice_data()` to get the simulated data yourself.
+Use the registered `rstatmcp` tools in the app. Saving with `add_data()` starts a local socket listener and allows AI practice code to run and create variables in that R session. Results are saved under `~/rstatmcp-results`, with practice files in `practice` and review history in `log.csv`. Use `practice_data()` to get the simulated data yourself.
 
 The console follows the R session language. Set `options(rstatmcp.language = "en")` for English or `options(rstatmcp.language = "ko")` for Korean. Windows is untested.
 

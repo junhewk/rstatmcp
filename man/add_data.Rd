@@ -10,11 +10,14 @@ columns the AI can see and check the description and practice rows before
 saving.
 }
 \details{
-Saving starts the listener and allows the AI to run practice code and
-create variables in this R session. Practice files and real results go
-in \file{~/rstatmcp-results}. The session keeps a password-encrypted
+Saving starts a local socket listener and allows the AI to run practice
+code and create variables in this R session. The newest listening R
+session receives calls from the registered tools. Practice files and
+real results go in \file{~/rstatmcp-results}. The session keeps a password-encrypted
 copy of the CSV, the column description, and the request queue in its
-temporary directory. Run \code{add_data()} again after restarting R.
+temporary directory. R keeps the listener's port and access token in
+\file{session.json} in the package's user data directory. Run
+\code{add_data()} again after restarting R.
 
 The listener generates practice data from the column description.
 The next practice call prepares a new \code{data} object using

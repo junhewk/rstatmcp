@@ -19,7 +19,7 @@ zip_uint <- function(width, ...) {
   }))
 }
 
-stored_zip <- function(entries, modified = Sys.time()) {
+stored_zip <- function(entries, modified = Sys.time(), executables = character()) {
   time <- as.POSIXlt(modified)
   year <- min(2107L, max(1980L, time$year + 1900L))
   dos_date <- (year - 1980L) * 512L + (time$mon + 1L) * 32L + time$mday
@@ -27,12 +27,13 @@ stored_zip <- function(entries, modified = Sys.time()) {
   version <- 20L
   utf8_names <- 0x0800L
   made_by_unix <- 3L * 256L + version
-  unix_file_mode <- 0x81a4 * 65536 # Regular file, mode 0644, in the upper 16 bits.
 
   offset <- 0
   local_entries <- central_entries <- vector("list", length(entries))
   for (index in seq_along(entries)) {
-    name <- charToRaw(enc2utf8(names(entries)[[index]]))
+    member <- names(entries)[[index]]
+    name <- charToRaw(enc2utf8(member))
+    unix_file_mode <- (if (member %in% executables) 0x81ed else 0x81a4) * 65536
     content <- entries[[index]]
     size <- length(content)
     metadata <- c(zip_uint(2L, version, utf8_names, 0L, dos_time, dos_date),

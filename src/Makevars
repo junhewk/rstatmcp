@@ -1,0 +1,14 @@
+CXX_STD = CXX17
+OBJECTS = listener.o
+PKG_CXXFLAGS = -pthread
+PKG_LIBS = -pthread
+
+all: $(SHLIB) rstatmcp-server
+
+listener.o: transport.h protocol.h
+
+rstatmcp-server: server/main.cpp transport.h protocol.h
+	$(CXX17) $(CXX17STD) $(ALL_CPPFLAGS) $(CXX17FLAGS) $(LDFLAGS) -o $@ server/main.cpp
+
+clean:
+	rm -f $(OBJECTS) $(SHLIB) rstatmcp-server
