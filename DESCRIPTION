@@ -1,14 +1,14 @@
 Package: rstatmcp
 Type: Package
 Title: Practice and Request Local R Analyses from Desktop AI Apps
-Version: 0.1.1
+Version: 0.2.0
 Authors@R: person("Junhewk", "Kim", role = c("aut", "cre"),
     email = "junhewk.kim@gmail.com")
 Description: Connects desktop AI apps to a local Model Context Protocol
-    server. Exposes selected column descriptions and reproducible practice
-    data. Approved requests run in a separate R process and save results
-    locally for the user.
+    server. Runs practice analyses in the user's open R session with
+    reproducible practice data. Approved requests run in a separate R
+    process and save results locally for the user.
 License: MIT + file LICENSE
 Encoding: UTF-8
 Depends: R (>= 4.2.0)
-Imports: jsonlite, openssl (>= 2.0.6), stats, tools, utils
+Imports: grDevices, graphics, jsonlite, later, openssl (>= 2.0.6), stats, tools, utils

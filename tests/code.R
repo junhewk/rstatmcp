@@ -2,9 +2,6 @@ library(rstatmcp)
 package_ns <- asNamespace("rstatmcp")
 text <- package_ns$install_text()
 check <- package_ns$check_code
-stopifnot("try_code" %in% package_ns$tool_names(text, "darwin"),
-          !"try_code" %in% package_ns$tool_names(text, "linux"),
-          !"try_code" %in% package_ns$tool_names(text, "win32"))
 
 rejected <- function(code, label = NULL) {
   problem <- tryCatch(check(code, text), error = identity)
@@ -50,7 +47,7 @@ for (code in c("data <- iris", "data = iris", "iris -> data", "data <<- iris",
                "data <- obj$data", "data <- quote(data)")) {
   rejected(paste("nrow(data)", code, sep = "\n"), "data")
 }
-rejected(paste0("nrow(data) # ", package_ns$practice_marker), "get_practice_data")
+rejected(paste0("nrow(data) # ", package_ns$practice_marker), "data")
 for (code in c("data <- subset(data, TRUE)", "data = subset(data, TRUE)", "subset(data, TRUE) -> data",
                "data$flag <- TRUE", 'base::assign(value = subset(data, TRUE), x = "data")',
                'nrow(base::get("data"))')) {

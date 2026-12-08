@@ -2,8 +2,6 @@ queue_directory <- function() {
   file.path(tools::R_user_dir(package_name(), "data"), "queue")
 }
 
-first_inbox_id <- 100000L
-last_inbox_id <- 999999L
 waiting_limit <- 20L
 
 read_queue_json <- function(path, text) {
@@ -118,7 +116,7 @@ retire_writer <- function(directory, token) {
 }
 
 queue_unwritable <- function(text) {
-  stop(errorCondition(text$queue_write_failed, class = "rstatmcp_queue_unwritable"))
+  stop(simpleError(text$queue_write_failed))
 }
 
 acquire_writer <- function(directory, text) {
@@ -182,25 +180,21 @@ publish_request <- function(queue, id, request, owner, text) {
   TRUE
 }
 
-enqueue_request <- function(queue, request, text, inbox = NULL) {
+enqueue_request <- function(queue, request, text) {
   directory <- file.path(queue, "requests")
-  # The cap and deduplication share a short critical section across gateway processes.
+  # The cap and deduplication share the same lock as other queue writers.
   owner <- acquire_writer(directory, text)
   on.exit(if (dir.exists(owner)) retire_writer(directory, basename(owner)))
-  inbox <- optional_inbox(inbox, text)
-  if (inbox_writing(inbox)) stop(simpleError(text$queue_busy))
-
   dataset <- read_dataset(queue, text)
   if (request$type == "run" && !identical(dataset$id, request$dataset_id)) {
     stop(text$dataset_changed, call. = FALSE)
   }
-  pending <- c(waiting_requests(queue, dataset, text), waiting_inbox_requests(inbox, queue, dataset, text))
+  pending <- waiting_requests(queue, dataset, text)
   duplicate <- check_request_capacity(request, pending, text)
   if (!is.null(duplicate)) return(duplicate)
 
-  ordinary <- request_ids(queue)
-  id <- max(c(0L, ordinary[ordinary < first_inbox_id]))
-  while (id < first_inbox_id - 1L) {
+  id <- max(c(0L, request_ids(queue)))
+  while (id < .Machine$integer.max) {
     id <- id + 1L
     if (publish_request(queue, id, request, owner, text)) return(id)
   }

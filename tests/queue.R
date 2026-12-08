@@ -15,7 +15,7 @@ package_ns$write_dataset(dataset, queue, text)
 
 run_arguments <- function(value) {
   list(code = paste0("mean(data$score) + ", value),
-       summary = text$practice_only, packages = list())
+       summary = text$practice_range, packages = list())
 }
 
 marks <- file.path(root, paste0("worker-", seq_len(8L)))
@@ -42,7 +42,13 @@ launcher <- paste0(
   'while (!file.exists(file.path(root, "start"))) {', "\n",
   '  if (Sys.time() >= deadline) stop("Workers did not start")', "\n",
   "  Sys.sleep(0.01)\n}\n",
-  'server(file.path(root, "queue"), inbox = NULL)', "\n",
+  'ns <- asNamespace("rstatmcp")', "\n",
+  'queue <- file.path(root, "queue")', "\n",
+  'text <- ns$install_text()', "\n",
+  'request <- jsonlite::parse_json(readLines("stdin", n = 1L))', "\n",
+  'item <- ns$validated_request("run", request$params$arguments, ns$read_dataset(queue, text), text)', "\n",
+  'id <- ns$enqueue_request(queue, item, text)', "\n",
+  'writeLines(ns$wire_json(list(result = ns$tool_content(sprintf(text$request_queued, id)))))', "\n",
   'invisible(file.create(paste0(mark, ".done")))', "\n"
 )
 script <- file.path(root, "worker.R")

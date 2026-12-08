@@ -7,23 +7,26 @@ review()
 \description{
 Shows the AI's description, R code, and requested packages for local
 approval after you choose which practice analyses to apply to the real
-data. Approved analysis code runs on practice data before it runs on
-the selected real data in a separate R process.
+data. The session checks requests on practice data in a clean R process
+before it queues them. Approved requests run on the selected real data
+in a separate R process.
 }
 \details{
-On macOS, successful \code{try_code} calls save output files and a copy
-of the code in a numbered folder under the practice subfolder of
-\file{rstatmcp-results}. The reply includes up to four PNG figures.
+\code{try_code} runs in the open R session. Code and output appear in
+the console and figures appear in the Plots pane. The practice folder
+under \file{rstatmcp-results} contains numbered runs with their scripts,
+output, and PNG figures. Replies include up to four PNG figures.
 
-After the first successful practice run, enter the password set by
-\code{\link{add_data}} to open the encrypted copy. The selected real
-data remains in memory only while reviewing requests in this call.
+On approval, enter the password set by \code{\link{add_data}} to open
+the encrypted copy. The selected real data remains in memory only while
+reviewing requests in this call.
 
 The real run saves its output, plots, and a rerunnable script under
-\file{rstatmcp-results} in the operating system's home folder. The AI
-receives the request status. You can choose whether to share an error
-message. macOS runs use a sandbox. Windows and Linux show an
-unsandboxed-run notice before approval.
+\file{rstatmcp-results} in the operating system's home folder. The
+console shows the output. The RStudio Viewer or a browser shows the
+PNG figures. The AI receives only the request status. macOS uses a
+sandbox for the real run. Windows and Linux show an unsandboxed-run
+notice before approval.
 }
 \value{
 Invisibly returns \code{NULL}.

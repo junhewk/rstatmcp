@@ -16,7 +16,7 @@ rpc_id <- function(request) {
 
 mcp_line_limit <- 256L * 1024L
 
-dispatch_mcp <- function(request, text, server_info, queue = queue_directory(), inbox = request_inbox(text)) {
+dispatch_mcp <- function(request, text, server_info, inbox) {
   id <- rpc_id(request)
   if (!is_json_object(request) || !identical(request[["jsonrpc"]], "2.0") ||
       !is_json_string(request[["method"]])) {
@@ -40,9 +40,8 @@ dispatch_mcp <- function(request, text, server_info, queue = queue_directory(), 
       if (!is_json_string(version) || !(version %in% versions)) {
         version <- versions[[1L]]
       }
-      practice <- if (desktop_platform(text) == "darwin") text$practice_mac else text$practice_external
       list(protocolVersion = version, capabilities = list(tools = empty_object()),
-           serverInfo = server_info, instructions = paste(text$instructions, practice))
+           serverInfo = server_info, instructions = paste(text$instructions, text$practice_rule, text$pick_rule))
     },
     ping = empty_object(),
     "tools/list" = list(tools = tool_definitions(text)),
@@ -51,14 +50,14 @@ dispatch_mcp <- function(request, text, server_info, queue = queue_directory(), 
           !(params[["name"]] %in% tool_names(text))) {
         return(rpc_error(id, -32602L, "Unknown tool or invalid params"))
       }
-      call_queue_tool(params[["name"]], params[["arguments"]], queue, text, inbox)
+      relay_call(params[["name"]], params[["arguments"]], inbox, text)
     },
     return(rpc_error(id, -32601L, "Method not found"))
   )
   list(jsonrpc = "2.0", id = id, result = result)
 }
 
-handle_mcp_line <- function(bytes, text, server_info, queue = queue_directory(), inbox = request_inbox(text)) {
+handle_mcp_line <- function(bytes, text, server_info, inbox = NULL) {
   sink(stderr())
   on.exit(sink())
 
@@ -72,14 +71,15 @@ handle_mcp_line <- function(bytes, text, server_info, queue = queue_directory(),
   if (inherits(request, "error")) {
     return(rpc_error(NULL, -32700L, "Parse error"))
   }
-  tryCatch(dispatch_mcp(request, text, server_info, queue, inbox), error = function(error) {
+  tryCatch(dispatch_mcp(request, text, server_info, inbox), error = function(error) {
     rpc_error(rpc_id(request), -32603L, "Internal error")
   })
 }
 
-serve_stdio <- function(queue = queue_directory(), inbox = request_inbox(text)) {
+serve_stdio <- function(inbox) {
   name <- package_name()
   text <- install_text()
+  if (missing(inbox)) inbox <- request_inbox(text)
   server_info <- list(name = name, version = as.character(getNamespaceVersion(name)))
   input <- file("stdin", open = "rb")
   on.exit(close(input))
@@ -96,7 +96,7 @@ serve_stdio <- function(queue = queue_directory(), inbox = request_inbox(text)) 
       reply <- if (oversized) {
         rpc_error(NULL, -32700L, "Message exceeds the line size limit")
       } else if (used > 0L) {
-        handle_mcp_line(buffer[seq_len(used)], text, server_info, queue, inbox)
+        handle_mcp_line(buffer[seq_len(used)], text, server_info, inbox)
       }
       if (!is.null(reply)) {
         writeLines(wire_json(reply), stdout(), useBytes = TRUE)

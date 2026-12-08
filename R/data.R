@@ -408,5 +408,7 @@ add_data_file <- function(queue, text, choose_file = file.choose, ask = openssl:
 add_data <- function() {
   text <- install_text()
   if (!interactive()) stop(text$data_interactive, call. = FALSE)
+  resume <- pause_listener()
+  on.exit(resume())
   add_data_file(queue_directory(), text)
 }

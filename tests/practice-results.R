@@ -2,7 +2,7 @@ library(rstatmcp)
 package_ns <- asNamespace("rstatmcp")
 text <- package_ns$install_text()
 
-tools <- package_ns$tool_definitions(text, "darwin")
+tools <- package_ns$tool_definitions(text)
 names(tools) <- vapply(tools, "[[", character(1L), "name")
 for (tool in tools) {
   stopifnot(nchar(enc2utf8(package_ns$encode_json(tool$inputSchema)), type = "bytes") < 5000L)
@@ -36,7 +36,7 @@ check_figures <- function() {
     size <- sizes[[index]]
     writeBin(if (is.na(size)) charToRaw("not a PNG") else c(png, raw(size)), path)
   }
-  if (nzchar(Sys.which("mkfifo"))) {
+  if (.Platform$OS.type == "unix" && nzchar(Sys.which("mkfifo"))) {
     fifo <- file.path(output, "fifo.png")
     stopifnot(system2("mkfifo", shQuote(fifo)) == 0L, !package_ns$worker_file(fifo))
     files <- c(files, "fifo.png")
@@ -54,82 +54,171 @@ check_figures <- function() {
 }
 
 check_practice <- function() {
-  previous_locale <- Sys.getlocale("LC_CTYPE")
-  on.exit(suppressWarnings(Sys.setlocale("LC_CTYPE", previous_locale)))
-  if (!isTRUE(l10n_info()[["UTF-8"]])) suppressWarnings(Sys.setlocale("LC_CTYPE", "C.UTF-8"))
-  if (!isTRUE(l10n_info()[["UTF-8"]])) return(invisible(NULL))
+  root <- tempfile("live-practice-")
+  stopifnot(dir.create(root))
+  home <- package_ns$normalize_directory(root)
+  queue <- file.path(home, "queue")
+  local_text <- text
+  local_text$plot_copy_failed <- "Could not copy a practice figure."
+  utf8 <- isTRUE(l10n_info()[["UTF-8"]])
+  if (!utf8) local_text$practice_folder <- "practice"
 
-  root <- tempfile("practice-results-")
-  home <- file.path(root, "PRIVATE_HOME")
-  queue <- file.path(root, "queue")
-  stopifnot(dir.create(home, recursive = TRUE))
+  original_directory <- getwd()
+  original_depth <- sink.number()
+  original_messages <- sink.number(type = "message")
+  original_hook <- getHook("before.plot.new")
+  original_options <- options()
+  original_devices <- grDevices::dev.list()
+  old_data <- mget(intersect("data", ls(.GlobalEnv, all.names = TRUE)), envir = .GlobalEnv)
+  state <- package_ns$.live_state
+  original_dataset <- state$dataset_id
+  message_log <- NULL
+  on.exit({
+    package_ns$restore_practice_sinks(original_depth, original_messages)
+    for (id in setdiff(grDevices::dev.list(), original_devices)) grDevices::dev.off(id)
+    if (!is.null(message_log)) close(message_log)
+    setHook("before.plot.new", original_hook, action = "replace")
+    options(original_options)
+    rm(list = intersect(c("data", "rstatmcp_live_kept"), ls(.GlobalEnv)), envir = .GlobalEnv)
+    list2env(old_data, envir = .GlobalEnv)
+    state$dataset_id <- original_dataset
+    setwd(original_directory)
+    unlink(home, recursive = TRUE)
+  })
+
   columns <- list(score = list(type = "number", range = list(10, 20), digits = 0L))
-  package_ns$write_dataset(list(id = "practice-results", columns = columns), queue, text)
+  dataset <- list(id = "live-practice", columns = columns)
+  package_ns$write_dataset(dataset, queue, text)
+  folders <- file.path(home, "rstatmcp-results", local_text$practice_folder)
 
-  call <- package_ns$call_queue_tool
-  environment(call) <- list2env(list(run_practice = function(code, columns, text, title) {
-    package_ns$run_practice(code, columns, text, "linux", home, allow_unsandboxed = TRUE, title = title)
-  }), parent = package_ns)
-  try_code <- function(title, code) call("try_code", list(title = title, code = code), queue, text)
+  grDevices::pdf(file.path(home, "session-device.pdf"))
+  grDevices::dev.control(displaylist = "enable")
+  device <- grDevices::dev.cur()
+  graphics::par(family = "Helvetica")
+  plot(1:3)
+  old_par <- graphics::par(c("mar", "family", "col", "mfrow", "lwd"))
+  hook <- function() invisible(NULL)
+  setHook("before.plot.new", hook, action = "replace")
+  message_log <- file(file.path(home, "messages.txt"), open = "wt")
 
-  folders <- file.path(package_ns$results_directory(home), text$practice_folder)
-  missing_title <- call("try_code", list(code = "nrow(data)"), queue, text)
-  stopifnot(isTRUE(missing_title$isError),
-            grepl("arguments.title", missing_title$content[[1L]]$text, fixed = TRUE))
-  failed <- try_code("Failed", 'writeLines("partial file", "partial.txt"); stop("practice failed")')
-  stopifnot(isTRUE(failed$isError), !dir.exists(folders),
-            grepl("practice failed", failed$content[[1L]]$text, fixed = TRUE))
+  check_restored <- function(messages) {
+    stopifnot(identical(getwd(), original_directory), sink.number() == original_depth,
+              sink.number(type = "message") == messages, identical(grDevices::dev.cur(), device),
+              setequal(grDevices::dev.list(), c(original_devices, device)),
+              identical(graphics::par(names(old_par)), old_par),
+              identical(getHook("before.plot.new"), list(hook)),
+              is.null(getOption("rstatmcp.live.test")))
+  }
+  run <- function(code, title = "Analysis") {
+    sink(message_log, type = "message")
+    messages <- sink.number(type = "message")
+    attempt <- tryCatch({
+      printed <- utils::capture.output(result <- package_ns$call_session_tool(
+        "try_code", list(code = code, title = title), queue, home, local_text
+      ))
+      check_restored(messages)
+      list(result = result, console = printed, text = result$content[[1L]]$text)
+    }, error = identity,
+    finally = package_ns$restore_practice_sinks(original_depth, original_messages))
+    if (inherits(attempt, "error")) stop(attempt)
+    attempt
+  }
 
   code <- paste(
-    'dir.create("nested")',
-    sprintf('figure <- jsonlite::base64_dec("%s")', png_base64),
-    'writeBin(figure, "nested/figure.PNG")',
-    'writeBin(c(figure, raw(525000L)), "too-large.png")',
-    'writeLines("child file", "practice.R")',
-    'writeLines("another child file", "practice-2.R")',
-    'stopifnot(file.symlink("nested/figure.PNG", "linked.png"), file.symlink("nested", "linked-folder"))',
-    'nrow(data)',
-    sep = "\n"
+    "rstatmcp_live_kept <- 417L",
+    "invisible(979L)",
+    "local({",
+    "  cat(paste0('first', '-output'), '\\n', sep = '')",
+    "  message(paste0('second', '-message'))",
+    "  warning(paste0('third', '-warning'))",
+    "  77L",
+    "})",
+    "writeLines(getwd(), 'working-directory')",
+    "options(rstatmcp.live.test = TRUE)",
+    "setHook('before.plot.new', function() stop('changed'), action = 'replace')",
+    "graphics::par(col = 'red', mar = c(1, 1, 1, 1))",
+    "grDevices::pdf('extra-device.pdf')",
+    "sink(type = 'message')",
+    "sink('diverted.txt')",
+    "stop(paste0('last', '-error'))",
+    "454545L", sep = "\n"
   )
-  title <- paste0(".", text$practice_folder, "/figure.")
-  response <- try_code(paste0("  ", title, "  "), code)
-  # Read the response as an MCP client would, including the image item.
-  reply <- jsonlite::parse_json(package_ns$wire_json(list(jsonrpc = "2.0", id = 1L, result = response)),
-                               simplifyVector = FALSE)
-  content <- reply$result$content
-  name <- paste0("01__", text$practice_folder, "_figure_")
-  saved <- file.path(folders, name)
-  display_path <- file.path("~/rstatmcp-results", text$practice_folder, name)
-  stopifnot(!isTRUE(reply$result$isError), identical(vapply(content, "[[", character(1L), "type"), c("text", "image")),
-            identical(content[[2L]]$mimeType, "image/png"),
-            identical(jsonlite::base64_dec(content[[2L]]$data), png),
-            grepl(sprintf(text$practice_saved, 1L, display_path), content[[1L]]$text, fixed = TRUE),
-            grepl(sprintf(text$practice_figures_omitted, 1L), content[[1L]]$text, fixed = TRUE),
-            !grepl(home, content[[1L]]$text, fixed = TRUE),
-            setequal(list.files(saved, all.files = TRUE, recursive = TRUE),
-                     c("output.txt", "nested/figure.PNG", "too-large.png", "practice.R", "practice-2.R", "practice-3.R")),
-            identical(readLines(file.path(saved, "practice.R")), "child file"),
-            identical(readLines(file.path(saved, "practice-2.R")), "another child file"),
-            identical(package_ns$read_file_bytes(file.path(saved, "practice-3.R")), charToRaw(code)),
-            !file.exists(file.path(saved, "linked-folder")))
+  failed <- run(code, " .Test/one. ")
+  first <- file.path(folders, "01__Test_one_")
+  saved_output <- package_ns$read_json_text(file.path(first, "output.txt"))
+  positions <- vapply(c("first-output", "second-message", "third-warning", "[1] 77", "last-error"), function(part) {
+    regexpr(part, saved_output, fixed = TRUE)[[1L]]
+  }, integer(1L))
+  stopifnot(isTRUE(failed$result$isError), identical(failed$text, saved_output),
+            all(positions > 0L), all(diff(positions) > 0L), !grepl("[1] 979", saved_output, fixed = TRUE),
+            !grepl("454545L", saved_output, fixed = TRUE),
+            grepl("\n+   cat(", saved_output, fixed = TRUE),
+            identical(package_ns$read_json_text(file.path(first, "practice.R")), code),
+            identical(readLines(file.path(first, "working-directory")), first),
+            !length(list.files(first, pattern = "\\.png$")))
+  if (utf8) stopifnot(grepl(tail(failed$console, 1L), failed$text, fixed = TRUE))
 
-  stopifnot(dir.create(file.path(folders, "09_earlier")))
-  concurrent <- parallel::mclapply(c("Left", "Right"), function(title) {
-    package_ns$save_practice_files(saved, "nested/figure.PNG", "nrow(data)", title, home, text)
-  }, mc.cores = 2L)
-  numbers <- vapply(concurrent, "[[", integer(1L), "number")
-  stopifnot(identical(sort(numbers), 10:11),
-            all(vapply(concurrent, function(result) {
-              file.exists(file.path(folders, basename(result$path), "practice.R"))
-            }, logical(1L))))
+  second <- run("stopifnot(rstatmcp_live_kept == 417L, nrow(data) == 200L); data$kept <- TRUE; nrow(data)")
+  third <- run("stopifnot(all(data$kept), rstatmcp_live_kept == 417L)")
+  stopifnot(!isTRUE(second$result$isError), grepl("[1] 200", second$text, fixed = TRUE),
+            !isTRUE(third$result$isError))
 
-  home <- file.path(root, "UNWRITABLE_HOME")
-  stopifnot(dir.create(home), file.create(package_ns$results_directory(home)))
-  unsaved <- try_code("Unavailable", code)
-  stopifnot(!isTRUE(unsaved$isError), length(unsaved$content) == 2L,
-            grepl(text$practice_save_failed, unsaved$content[[1L]]$text, fixed = TRUE),
-            !grepl(home, unsaved$content[[1L]]$text, fixed = TRUE))
+  replacement <- list(id = "replacement", columns = list(other = columns$score))
+  package_ns$write_dataset(replacement, queue, text)
+  result <- run("stopifnot(identical(names(data), 'other'), rstatmcp_live_kept == 417L)")
+  stopifnot(!isTRUE(result$result$isError))
+  rm("data", envir = .GlobalEnv)
+  recreated <- run("stopifnot(identical(names(data), 'other'))")
+  stopifnot(!isTRUE(recreated$result$isError))
+
+  interrupted <- run(paste(
+    "options(rstatmcp.live.test = TRUE)",
+    "graphics::par(col = 'blue')",
+    "grDevices::pdf('interrupt-device.pdf')",
+    "sink('interrupt-output.txt')",
+    "signalCondition(structure(list(message = 'test interrupt'), class = c('interrupt', 'condition')))",
+    "787878L", sep = "\n"))
+  stopifnot(isTRUE(interrupted$result$isError), !grepl("787878L", interrupted$text, fixed = TRUE))
+  if (utf8) stopifnot(grepl(text$practice_interrupted, interrupted$text, fixed = TRUE))
+
+  if (capabilities("png") && (capabilities("cairo") || .Platform$OS.type == "windows" ||
+                              identical(Sys.info()[["sysname"]], "Darwin"))) {
+    options(bitmapType = if (capabilities("cairo")) "cairo" else getOption("bitmapType"))
+    plotted <- run(paste(
+      "grDevices::pdf('fresh-device.pdf')",
+      "grDevices::dev.control(displaylist = 'enable')",
+      "graphics::layout(matrix(1L)); graphics::par(family = 'Helvetica')",
+      "barplot(1:5); plot(5:1)",
+      "grid::grid.newpage(); grid::grid.text('first grid page')",
+      "grid::grid.newpage(); grid::grid.rect()", sep = "\n"
+    ), "Plots")
+    stopifnot(!isTRUE(plotted$result$isError), length(plotted$result$content) == 5L,
+              !grepl(local_text$plot_copy_failed, plotted$text, fixed = TRUE))
+    files <- list.files(file.path(folders, "07_Plots"), pattern = "\\.png$", full.names = TRUE)
+    stopifnot(identical(basename(files), sprintf("plot-%04d.png", 1:4)))
+    for (index in seq_along(files)) {
+      item <- plotted$result$content[[index + 1L]]
+      stopifnot(identical(item$mimeType, "image/png"),
+                identical(package_ns$read_file_bytes(files[[index]]), jsonlite::base64_dec(item$data)))
+    }
+    base <- run("plot(1:3); plot(1:3)", "Base plots")
+    stopifnot(!isTRUE(base$result$isError), length(base$result$content) == 3L)
+    empty <- run("graphics::par(lwd = 2)", "No plot")
+    stopifnot(!isTRUE(empty$result$isError), length(empty$result$content) == 1L,
+              !grepl(local_text$plot_copy_failed, empty$text, fixed = TRUE),
+              !length(list.files(file.path(folders, "09_No plot"), pattern = "\\.png$")))
+    added <- run("graphics::lines(1:3, 3:1)", "Added lines")
+    stopifnot(!isTRUE(added$result$isError), length(added$result$content) == 2L,
+              file.exists(file.path(folders, "10_Added lines", "plot-0001.png")))
+  }
+  if (identical(Sys.info()[["sysname"]], "Linux")) {
+    concurrent <- parallel::mclapply(c("Left", "Right"), function(title) {
+      package_ns$create_practice_folder(title, home, local_text)
+    }, mc.cores = 2L)
+    numbers <- vapply(concurrent, "[[", integer(1L), "number")
+    stopifnot(diff(sort(numbers)) == 1L, all(dir.exists(vapply(concurrent, "[[", character(1L), "path"))))
+  }
 }
 
-if (.Platform$OS.type == "unix") check_figures()
-if (identical(Sys.info()[["sysname"]], "Linux")) check_practice()
+check_figures()
+check_practice()

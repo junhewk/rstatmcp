@@ -15,21 +15,6 @@ os_home <- function(config) {
   normalize_directory(home)
 }
 
-powershell_path <- function(path) {
-  bytes <- jsonlite::base64_enc(charToRaw(enc2utf8(path)))
-  paste0("[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('", bytes, "'))")
-}
-
-windows_powershell <- function(script) {
-  command <- file.path(Sys.getenv("SystemRoot", "C:/Windows"), "System32", "WindowsPowerShell", "v1.0",
-                       "powershell.exe")
-  encoded <- jsonlite::base64_enc(iconv(script, from = "UTF-8", to = "UTF-16LE", toRaw = TRUE)[[1L]])
-  result <- tryCatch(suppressWarnings(system2(command, c("-NoProfile", "-NonInteractive", "-EncodedCommand", encoded),
-                                              stdout = TRUE, stderr = FALSE, timeout = 5L)),
-                     error = function(error) character())
-  if (is.null(attr(result, "status"))) result else character()
-}
-
 r_path_literal <- function(path) {
   points <- utf8ToInt(enc2utf8(path))
   # Escape quotes and backslashes too. R uses one \U escape for a non-BMP point.

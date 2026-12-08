@@ -109,7 +109,7 @@ worker_command <- function(work, output, platform, home, text, practice) {
 
 run_worker <- function(code, data, output, text, platform = desktop_platform(text),
                        home = os_home(list(platform = platform, text = text)),
-                       practice = FALSE, allow_unsandboxed = FALSE) {
+                       practice = FALSE, allow_unsandboxed = FALSE, timeout = 45L) {
   if (platform != "darwin" && !allow_unsandboxed) {
     stop(simpleError(text$sandbox_unavailable))
   }
@@ -129,12 +129,9 @@ run_worker <- function(code, data, output, text, platform = desktop_platform(tex
     saveRDS(data, input, compress = FALSE)
     log <- file.path(work, "startup.log")
     status <- suppressWarnings(system2(command$command, command$args, stdin = input,
-                                       stdout = log, stderr = log, timeout = 60L))
+                                       stdout = log, stderr = log, timeout = timeout))
     if (status == 124L) {
       return(list(ok = FALSE, expression = 0L, message = text$runner_timeout))
-    }
-    if (platform == "darwin" && status != 0L && sandbox_apply_failed(log)) {
-      return(list(ok = FALSE, expression = 0L, message = text$nested_sandbox, nested_sandbox = TRUE))
     }
   } else {
     tryCatch(suppressWarnings({
@@ -170,12 +167,6 @@ worker_file <- function(path) {
   utils::file_test("-f", path)
 }
 
-sandbox_apply_failed <- function(log) {
-  if (!worker_file(log)) return(FALSE)
-  bytes <- tryCatch(readBin(log, "raw", n = 16384L), error = function(error) raw())
-  length(grepRaw("sandbox_apply", bytes, fixed = TRUE)) > 0L
-}
-
 practice_files <- function(directory, prefix = "") {
   link <- Sys.readlink(directory)
   if (!is.na(link) && nzchar(link)) return(character())
@@ -188,31 +179,26 @@ practice_files <- function(directory, prefix = "") {
   }), use.names = FALSE))
 }
 
+read_worker_output <- function(directory, text) {
+  log <- file.path(directory, "output.txt")
+  if (!worker_file(log)) return("")
+  input <- file(log, "rb")
+  on.exit(close(input))
+  bytes <- readBin(input, "raw", n = 80001L)
+  output <- iconv(rawToChar(bytes[bytes != as.raw(0L)]), from = "UTF-8", to = "UTF-8", sub = "?")
+  if (length(bytes) > 80000L || nchar(output) > 20000L) {
+    paste0(substr(output, 1L, 20000L), "\n", text$output_truncated)
+  } else output
+}
+
 run_practice <- function(code, columns, text, platform = desktop_platform(text),
-                         home = os_home(list(platform = platform, text = text)),
-                         allow_unsandboxed = FALSE, title = NULL) {
+                         home = os_home(list(platform = platform, text = text)), timeout = 45L) {
   output <- tempfile("rstatmcp-practice-")
   ensure_directory(output, text)
   output <- normalize_directory(output)
   on.exit(unlink(output, recursive = TRUE, expand = FALSE))
   result <- run_worker(code, practice_data(columns), output, text, platform, home,
-                       practice = TRUE, allow_unsandboxed = allow_unsandboxed)
-  log <- file.path(output, "output.txt")
-  result$output <- if (worker_file(log)) {
-    input <- file(log, "rb")
-    bytes <- tryCatch(readBin(input, "raw", n = 80000L), finally = close(input))
-    captured <- iconv(rawToChar(bytes[bytes != as.raw(0L)]), from = "UTF-8", to = "UTF-8", sub = "?")
-    substr(captured, 1L, 20000L)
-  } else ""
-  result$files <- practice_files(output)
-  if (!is.null(title)) {
-    result$figures <- practice_figures(output, result$files)
-    if (result$ok) {
-      result$saved <- tryCatch(
-        suppressWarnings(save_practice_files(output, result$files, code, title, home, text)),
-        error = function(error) NULL
-      )
-    }
-  }
+                       practice = TRUE, allow_unsandboxed = TRUE, timeout = timeout)
+  if (!result$ok) result$output <- read_worker_output(output, text)
   result
 }

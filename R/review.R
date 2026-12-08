@@ -10,14 +10,18 @@ confirm_review <- function(prompt, text) {
   utils::menu(c(text$no, text$yes), title = prompt) == 2L
 }
 
-prepare_packages <- function(packages, text, confirm) {
+missing_packages <- function(packages) {
   installed <- function(package) length(find.package(package, lib.loc = .libPaths(), quiet = TRUE)) > 0L
-  missing <- packages[!vapply(packages, installed, logical(1L))]
+  packages[!vapply(packages, installed, logical(1L))]
+}
+
+prepare_packages <- function(packages, text, confirm) {
+  missing <- missing_packages(packages)
   if (!length(missing)) return(TRUE)
   cat(text$missing_packages, paste(missing, collapse = ", "), "\n")
   if (!isTRUE(confirm(text$install_packages, text))) return(FALSE)
   utils::install.packages(missing, repos = "https://cloud.r-project.org")
-  if (!all(vapply(missing, installed, logical(1L)))) {
+  if (length(missing_packages(missing))) {
     stop(simpleError(text$packages_install_failed))
   }
   TRUE
@@ -48,12 +52,12 @@ analysis_script <- function(code, columns, text) {
 
 results_directory <- function(home) file.path(home, "rstatmcp-results")
 
-review_run_failure <- function(result, practice, text) {
+review_run_failure <- function(result, text) {
   result <- tryCatch(result,
-                     error = function(error) list(expression = 0L, message = conditionMessage(error)),
-                     interrupt = function(error) list(expression = 0L, message = text$run_interrupted))
+                     error = function(error) list(message = conditionMessage(error)),
+                     interrupt = function(error) list(message = text$run_interrupted))
   if (!isTRUE(result$ok)) {
-    list(state = "failed", expression = result$expression, message = result$message, practice = practice)
+    list(state = "failed", message = result$message)
   }
 }
 
@@ -72,10 +76,6 @@ run_review_item <- function(item, queue, home, platform, text, ask, confirm, ses
   packages <- unique(c(packages, check_code(item$code, text)))
   if (!prepare_packages(packages, text, confirm)) return(list(state = "later"))
 
-  failure <- review_run_failure(
-    run_practice(item$code, dataset$columns, text, platform, home, allow_unsandboxed = TRUE), TRUE, text
-  )
-  if (!is.null(failure)) return(failure)
   if (!identical(read_dataset(queue, text)$id, dataset$id)) {
     stop(simpleError(text$dataset_changed))
   }
@@ -95,10 +95,14 @@ run_review_item <- function(item, queue, home, platform, text, ask, confirm, ses
     stop(simpleError(text$result_folder_failed))
   }
   failure <- review_run_failure(run_worker(item$code, data, output, text, platform, home,
-                                          allow_unsandboxed = TRUE), FALSE, text)
-  if (!is.null(failure)) return(failure)
-  script <- analysis_script(item$code, dataset$columns, text)
-  write_atomic(file.path(output, "analysis.R"), charToRaw(enc2utf8(script)), text)
+                                          allow_unsandboxed = TRUE), text)
+  if (!is.null(failure)) return(c(failure, list(output = output)))
+  failure <- review_run_failure({
+    script <- analysis_script(item$code, dataset$columns, text)
+    write_atomic(file.path(output, "analysis.R"), charToRaw(enc2utf8(script)), text)
+    list(ok = TRUE)
+  }, text)
+  if (!is.null(failure)) return(c(failure, list(output = output)))
   list(state = "done", output = output)
 }
 
@@ -198,18 +202,12 @@ review_item <- function(item, decision, queue, home, platform, text, ask = opens
     list(state = "declined")
   } else {
     tryCatch(run_review_item(item, queue, home, platform, text, ask, confirm, session, retry),
-             error = function(error) list(state = "failed", expression = 0L, message = conditionMessage(error)),
-             interrupt = function(error) list(state = "failed", expression = 0L, message = text$run_interrupted))
+             error = function(error) list(state = "failed", message = conditionMessage(error)),
+             interrupt = function(error) list(state = "failed", message = text$run_interrupted))
   }
   status <- list(state = result$state)
   if (result$state == "failed") {
-    heading <- run_failure_heading(result$practice, text)
-    if (!is.null(heading)) cat(heading, "\n", sep = "")
-    message <- clean_console(result$message, multiline = TRUE)
-    cat(message, "\n", sep = "")
-    status$expression <- result$expression
-    status$practice <- result$practice
-    if (isTRUE(confirm(text$share_error, text))) status$shared_error <- message
+    cat(text$real_failed, "\n", clean_console(result$message, multiline = TRUE), "\n", sep = "")
   }
   if (result$state != "later") {
     write_queue_json(path, encode_json(status), text)
@@ -232,15 +230,54 @@ open_results_folder <- function(path, platform, text) {
   if (!opened) cat(paste(text$open_results_failed, path), "\n", sep = "")
 }
 
+show_real_results <- function(directory, text, viewer = getOption("viewer")) {
+  log <- file.path(directory, "output.txt")
+  if (worker_file(log)) {
+    input <- file(log, "rt", encoding = "UTF-8")
+    tryCatch({
+      repeat {
+        lines <- readLines(input, n = 1000L, warn = FALSE)
+        if (!length(lines)) break
+        cat(lines, sep = "\n")
+      }
+    }, finally = close(input))
+  }
+
+  files <- practice_files(directory)
+  images <- lapply(files[grepl("\\.png$", files, ignore.case = TRUE)], function(name) {
+    tryCatch(suppressWarnings(read_practice_png(file.path(directory, name), Inf)),
+             error = function(error) NULL)
+  })
+  images <- Filter(Negate(is.null), images)
+  if (!length(images)) return(invisible(NULL))
+  pictures <- vapply(images, function(image) {
+    paste0('<img alt="" src="data:image/png;base64,', image$data, '">')
+  }, character(1L))
+  html <- paste0(
+    '<!doctype html><html lang="ko"><head><meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'">',
+    '<title>', text$real_figures, '</title>',
+    '<style>:root{color-scheme:light dark}img{display:block;max-width:100%;height:auto;margin:0 auto 1rem}</style>',
+    '</head><body>', paste0(pictures, collapse = "\n"), '</body></html>'
+  )
+  path <- tempfile("rstatmcp-results-", fileext = ".html")
+  mode <- if (.Platform$OS.type == "windows") NULL else "0600"
+  write_atomic(path, charToRaw(enc2utf8(html)), text, mode = mode)
+  if (is.function(viewer)) viewer(path) else utils::browseURL(path)
+  invisible(NULL)
+}
+
 review <- function() {
   text <- install_text()
   if (!interactive()) stop(simpleError(text$review_interactive))
+  resume <- pause_listener()
+  on.exit(resume())
   platform <- desktop_platform(text)
   home <- os_home(list(platform = platform, text = text))
   queue <- queue_directory()
   session <- new.env(parent = emptyenv())
-  on.exit(clear_review_session(session))
-  import_inbox(queue, text)
+  on.exit(clear_review_session(session), add = TRUE, after = FALSE)
   ids <- request_ids(queue)
   ids <- ids[order(file.mtime(file.path(request_directory(queue, ids), "request.json")), ids)]
   items <- lapply(ids[!file.exists(result_path(queue, ids))], function(id) read_queue_request(queue, id, text))
@@ -272,8 +309,10 @@ review <- function() {
       next
     }
     result <- review_item(item, decision, queue, home, platform, text, session = session)
-    if (identical(result$state, "done") && !is.null(result$output)) {
-      open_results_folder(result$output, platform, text)
+    if (!is.null(result$output)) {
+      if (identical(result$state, "done")) open_results_folder(result$output, platform, text)
+      tryCatch(show_real_results(result$output, text),
+               error = function(error) cat(text$show_results_failed, "\n", sep = ""))
       cat(text$results_notice, "\n", sep = "")
     }
   }

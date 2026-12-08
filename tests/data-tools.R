@@ -142,46 +142,34 @@ stopifnot(sum(values <= limits[[1L]]) >= 10L, sum(values >= limits[[2L]]) >= 10L
           all(practice$glucose >= limits[[1L]] & practice$glucose <= limits[[2L]], na.rm = TRUE))
 
 wire <- character()
+request_run <- package_ns$request_run
+environment(request_run) <- list2env(list(
+  missing_packages = function(packages) character(),
+  run_practice = function(...) list(ok = TRUE)
+), parent = package_ns)
+call <- package_ns$call_session_tool
+environment(call) <- list2env(list(request_run = request_run), parent = package_ns)
 call_tool <- function(name, arguments = NULL) {
-  request <- list(jsonrpc = "2.0", id = 1L, method = "tools/call",
-                  params = list(name = name, arguments = arguments))
-  bytes <- charToRaw(enc2utf8(package_ns$encode_json(request)))
-  response <- package_ns$handle_mcp_line(bytes, text, list(name = "rstatmcp"), queue, inbox = NULL)
-  wire <<- c(wire, package_ns$wire_json(response))
-  stopifnot(is.null(response$error))
-  response$result
+  response <- call(name, arguments, queue, root, text)
+  wire <<- c(wire, package_ns$wire_json(list(result = response)))
+  response
 }
 message_text <- function(result) result$content[[1L]]$text
 
 description <- call_tool("describe_data")
 stopifnot(identical(message_text(description),
-                    paste(package_ns$describe_snapshot(prepared, text), text$pick_rule, sep = "\n\n")))
-snippet_data <- function(snippet) {
-  scope <- new.env(parent = baseenv())
-  eval(parse(text = snippet, encoding = "UTF-8"), envir = scope)
-  scope$data
-}
-snippet <- message_text(call_tool("get_practice_data"))
-snippet_lines <- strsplit(snippet, "\n", fixed = TRUE)[[1L]]
-stopifnot(identical(snippet_data(snippet), practice),
-          startsWith(trimws(snippet_lines[[3L]]), "set.seed("),
-          sum(startsWith(trimws(snippet_lines), paste0(package_ns$practice_marker, "[["))) == length(dataset$columns),
-          !grepl(".Random.seed", snippet, fixed = TRUE))
-empty_columns <- package_ns$empty_object()
-stopifnot(identical(snippet_data(package_ns$practice_snippet(empty_columns)),
-                    package_ns$practice_data(empty_columns)))
+                    paste(package_ns$describe_snapshot(prepared, text), text$practice_rule, text$pick_rule,
+                          sep = "\n\n")))
+stopifnot(nrow(package_ns$practice_data(package_ns$empty_object())) == 200L)
 quoted_name <- paste0(korean_name, '"\\', '); stop("literal") #')
 quoted_levels <- list('"; stop("literal") #', paste0(korean_name, "\\", intToUtf8(0x1f9eaL)))
 quoted <- list(list(type = "category", categories = quoted_levels))
 names(quoted) <- quoted_name
 quoted_dataset <- dataset
 quoted_dataset$columns <- c(dataset$columns, quoted)
-package_ns$write_dataset(quoted_dataset, queue, text)
-quoted_frame <- snippet_data(message_text(call_tool("get_practice_data")))
-stopifnot(identical(quoted_frame, package_ns$practice_data(quoted_dataset$columns)),
-          identical(tail(names(quoted_frame), 1L), quoted_name),
+quoted_frame <- package_ns$practice_data(quoted_dataset$columns)
+stopifnot(identical(tail(names(quoted_frame), 1L), quoted_name),
           identical(levels(quoted_frame[[quoted_name]]), unlist(quoted_levels)))
-package_ns$write_dataset(dataset, queue, text)
 
 summary <- strrep(text$column_prefix, 500L)
 arguments <- list(code = "ggplot2::ggplot(data); mean(data$glucose, na.rm = TRUE)",
@@ -195,11 +183,7 @@ stopifnot(identical(message_text(queued), sprintf(text$request_queued, 1L)),
           identical(message_text(call_tool("get_status", list(id = 1L))), sprintf(text$request_waiting, 1L)))
 arguments$summary <- paste0(summary, "x")
 stopifnot(isTRUE(call_tool("request_run", arguments)$isError))
-arguments$summary <- text$practice_only
-arguments$code <- paste(snippet, "nrow(data)", sep = "\n")
-stopifnot(isTRUE(call_tool("request_run", arguments)$isError),
-          isTRUE(package_ns$call_queue_tool("try_code", list(title = "Snippet", code = arguments$code),
-                                           queue, text)$isError))
+arguments$summary <- text$practice_range
 arguments$code <- 'base::system("PRIVATE_CSV_PATH")'
 stopifnot(isTRUE(call_tool("request_run", arguments)$isError))
 packages <- call_tool("request_packages", list(packages = list("ggplot2")))
@@ -207,16 +191,10 @@ stopifnot(identical(message_text(packages), sprintf(text$request_queued, 2L)),
           identical(message_text(call_tool("get_status", list(id = 2L))), sprintf(text$request_waiting, 2L)),
           isTRUE(call_tool("request_packages", list(packages = list("curl")))$isError),
           isTRUE(call_tool("describe_data", list(extra = "PRIVATE_PERSON_1"))$isError),
-          isTRUE(call_tool("get_practice_data", list(extra = "PRIVATE_CSV_PATH"))$isError),
           isTRUE(call_tool("get_status", list(id = 999L))$isError),
           isTRUE(call_tool("get_status", list(id = "../PRIVATE_CSV_PATH"))$isError))
-repeated_field <- paste0(
-  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_status",',
-  '"arguments":{"id":1,"id":1}}}'
-)
-repeated_reply <- package_ns$handle_mcp_line(charToRaw(repeated_field), text, list(name = "rstatmcp"), queue, inbox = NULL)
-stopifnot(isTRUE(repeated_reply$result$isError))
-wire <- c(wire, package_ns$wire_json(repeated_reply))
+repeated <- jsonlite::parse_json('{"id":1,"id":1}')
+stopifnot(isTRUE(call_tool("get_status", repeated)$isError))
 
 updated <- package_ns$prepare_dataset(profiles)
 package_ns$write_dataset(updated, queue, text)

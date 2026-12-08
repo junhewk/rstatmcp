@@ -11,9 +11,10 @@ saving.
 }
 \details{
 The original CSV is read to create a password-encrypted local copy.
-The local gateway generates random practice data from the saved column
-description. Choose which analyses to request based on what each
-analysis is designed to show. The password opens the copy when
+The listening R session generates random practice data from the saved
+column description. The next practice call prepares a new \code{data}
+object after you change the dataset. Choose analyses based on what each
+one is designed to show. The password opens the encrypted copy when
 \code{\link{review}} needs the real data.
 }
 \value{

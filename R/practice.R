@@ -33,27 +33,6 @@ practice_data <- function(columns) {
   data
 }
 
-practice_snippet <- function(columns) {
-  assignments <- vapply(names(columns), function(name) {
-    column <- columns[[name]]
-    if (column$type == "category") {
-      levels <- paste0("c(", paste(vapply(column$categories, r_value, character(1L)), collapse = ", "), ")")
-      draw <- sprintf("factor(sample(%s, 200L, replace = TRUE), levels = %s)", levels, levels)
-    } else {
-      lower <- r_value(column$range[[1L]])
-      upper <- r_value(column$range[[2L]])
-      digits <- if (is.null(column$digits)) "0L" else r_value(column$digits)
-      draw <- sprintf("pmin(%s, pmax(%s, round(stats::runif(200L, %s, %s), %s)))",
-                      upper, lower, lower, upper, digits)
-    }
-    sprintf("  %s[[%s]] <- replace(%s, sample.int(200L, 4L), NA)", practice_marker, r_value(name), draw)
-  }, character(1L))
-  paste(c("data <- local({",
-          paste0("  ", practice_marker, " <- data.frame(row.names = seq_len(200L))"),
-          '  set.seed(2026L, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")',
-          assignments, paste0("  ", practice_marker), "})"), collapse = "\n")
-}
-
 check_practice_title <- function(title, text) {
   if (!is_json_string(title) || !identical(title, clean_console(title))) {
     argument_error("title", text)
@@ -95,37 +74,17 @@ reserve_practice_folder <- function(root, text) {
   stop(simpleError(text$practice_save_failed))
 }
 
-save_practice_files <- function(output, files, code, title, home, text) {
+create_practice_folder <- function(title, home, text) {
   root <- file.path(results_directory(home), text$practice_folder)
   ensure_directory(root, text)
   reserved <- reserve_practice_folder(root, text)
   on.exit(unlink(reserved$path, recursive = TRUE, expand = FALSE))
-  staging <- file.path(reserved$path, "files")
-  ensure_directory(staging, text)
-
-  for (relative in files) {
-    source <- file.path(output, relative)
-    if (!worker_file(source)) next
-    target <- file.path(staging, relative)
-    ensure_directory(dirname(target), text)
-    if (!file.copy(source, target, copy.mode = FALSE)) {
-      stop(simpleError(text$practice_save_failed))
-    }
-  }
-  script <- file.path(staging, "practice.R")
-  suffix <- 2L
-  while (file.exists(script)) {
-    script <- file.path(staging, sprintf("practice-%d.R", suffix))
-    suffix <- suffix + 1L
-  }
-  write_atomic(script, charToRaw(enc2utf8(code)), text)
-
   folder <- practice_folder_name(reserved$number, title)
   destination <- file.path(root, folder)
-  if (file.exists(destination) || !file.rename(staging, destination)) {
+  if (file.exists(destination) || !file.rename(reserved$path, destination)) {
     stop(simpleError(text$practice_save_failed))
   }
-  list(number = reserved$number, path = file.path(results_directory("~"), text$practice_folder, folder))
+  list(number = reserved$number, path = destination)
 }
 
 read_practice_png <- function(path, remaining) {
@@ -160,4 +119,84 @@ practice_figures <- function(output, files) {
     }
   }
   list(items = items, omitted = omitted)
+}
+
+restore_practice_sinks <- function(depth, messages) {
+  while (sink.number() > depth) sink()
+  if (sink.number(type = "message") != messages) {
+    sink(type = "message")
+    if (messages != 2L) sink(getConnection(messages), type = "message")
+  }
+}
+
+practice_console <- function(code, title, folder, text, deadline) {
+  previous_directory <- getwd()
+  previous_options <- options()
+  on.exit(suspendInterrupts({
+    options(previous_options)
+    added <- setdiff(names(options()), names(previous_options))
+    options(stats::setNames(rep(list(NULL), length(added)), added))
+    setwd(previous_directory)
+  }))
+  setwd(folder$path)
+  depth <- sink.number()
+  messages <- sink.number(type = "message")
+  output <- file("output.txt", open = "wt", encoding = "UTF-8")
+  on.exit(suspendInterrupts({
+    restore_practice_sinks(depth, messages)
+    close(output)
+  }), add = TRUE)
+  sink(output, split = TRUE)
+  cat(sprintf(text$practice_heading, folder$number, title), "\n", sep = "")
+
+  with_practice_plots(folder$path, text, {
+    result <- tryCatch(withCallingHandlers({
+      elapsed <- min(45, deadline - as.numeric(Sys.time()) - 1)
+      if (elapsed <= 0) stop(simpleError(text$session_busy))
+      setTimeLimit(elapsed = elapsed, transient = TRUE)
+      expressions <- tryCatch({
+        check_code(code, text, require_data = FALSE)
+        parse(text = code, keep.source = TRUE, encoding = "UTF-8")
+      }, error = identity)
+      if (inherits(expressions, "error")) {
+        cat(paste0("> ", strsplit(code, "\n", fixed = TRUE)[[1L]], "\n"), sep = "")
+        stop(expressions)
+      }
+      source(exprs = expressions, local = .GlobalEnv, echo = TRUE, print.eval = TRUE,
+             spaced = FALSE, verbose = FALSE, prompt.echo = "> ", continue.echo = "+ ",
+             max.deparse.length = 100000L)
+      list(ok = TRUE)
+    }, message = function(message) {
+      cat(conditionMessage(message), sep = "")
+      tryInvokeRestart("muffleMessage")
+    }, warning = function(warning) {
+      cat(gettext("Warning"), ": ", conditionMessage(warning), "\n", sep = "")
+      tryInvokeRestart("muffleWarning")
+    }), error = function(error) {
+      list(ok = FALSE, message = paste0(gettext("Error"), ": ", conditionMessage(error)))
+    }, interrupt = function(error) {
+      list(ok = FALSE, message = text$practice_interrupted)
+    }, finally = setTimeLimit(cpu = Inf, elapsed = Inf))
+    restore_practice_sinks(depth + 1L, messages)
+    if (!result$ok) cat(result$message, "\n", sep = "")
+    utils::flush.console()
+    result
+  })
+}
+
+run_live_practice <- function(code, title, dataset, home, text, deadline, state = .live_state) {
+  if (!exists("data", envir = .GlobalEnv, inherits = FALSE) || !identical(state$dataset_id, dataset$id)) {
+    assign("data", practice_data(dataset$columns), envir = .GlobalEnv)
+    state$dataset_id <- dataset$id
+  }
+  folder <- create_practice_folder(title, home, text)
+  on.exit(suspendInterrupts(write_atomic(file.path(folder$path, "practice.R"),
+                                        charToRaw(enc2utf8(code)), text)))
+  result <- practice_console(code, title, folder, text, deadline)
+  result$output <- read_worker_output(folder$path, text)
+  if (!result$ok && !grepl(result$message, result$output, fixed = TRUE)) {
+    result$output <- paste(result$output, substr(result$message, 1L, 20000L), sep = "\n")
+  }
+  result$figures <- practice_figures(folder$path, result$plots)
+  result
 }

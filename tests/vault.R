@@ -90,11 +90,9 @@ check_vault <- function() {
   stopifnot(inherits(failed, "error"))
   preserved()
 
-  inbox <- file.path(root, "inbox")
   item <- package_ns$validated_request("run", list(code = "mean(data$score, na.rm = TRUE)",
-                                                   summary = text$practice_only, packages = list()), dataset, text)
-  invisible(package_ns$enqueue_inbox(queue, item, text, inbox))
-  scanned <- unique(c(files(file.path(root, "data")), files(inbox), setdiff(files(tempdir()), before)))
+                                                   summary = text$practice_range, packages = list()), dataset, text)
+  scanned <- unique(c(files(file.path(root, "data")), setdiff(files(tempdir()), before)))
   after <- setdiff(scanned, path)
   stopifnot(!any(grepl("rstatmcp-vault-", after, fixed = TRUE)))
   for (secret in c(marker, basename(path), password)) {
@@ -119,7 +117,7 @@ check_vault <- function() {
     )))
     stopifnot(attempts == 3L, identical(result$state, "later"),
               !file.exists(package_ns$result_path(queue, id)),
-              identical(package_ns$request_status(queue, id, text, inbox), sprintf(text$request_waiting, id)),
+              identical(package_ns$request_status(queue, id, text), sprintf(text$request_waiting, id)),
               !exists(".data_session", envir = package_ns, inherits = FALSE))
   }
 }

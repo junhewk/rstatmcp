@@ -84,9 +84,9 @@ check_server <- function() {
   launcher <- package_ns$launcher_source(config$name, package_lib, jsonlite_lib, locale)
   stopifnot(endsWith(launcher, "server()\n"))
   launcher <- paste0(substr(launcher, 1L, nchar(launcher) - nchar("server()\n")),
-                     "stopifnot(!\"openssl\" %in% loadedNamespaces())\n",
-                     "server(", package_ns$r_path_literal(file.path(root, "queue")), ", inbox = NULL)\n",
-                     "stopifnot(!\"openssl\" %in% loadedNamespaces())\n")
+                     'stopifnot(!any(c("openssl", "later") %in% loadedNamespaces()))', "\n",
+                     "server(inbox = NULL)\n",
+                     'stopifnot(!any(c("openssl", "later") %in% loadedNamespaces()))', "\n")
   stopifnot(all(as.integer(charToRaw(launcher)) < 128L))
   env_check <- 'stopifnot(all(is.na(Sys.getenv(c("LANG", "LC_ALL"), unset = NA_character_))))\n'
   writeBin(charToRaw(paste0(env_check, launcher)), script)
@@ -115,8 +115,7 @@ check_server <- function() {
   large_ids <- c("2147483648", "9007199254740991", "9007199254740992", "-9007199254740992")
   methods <- c("ping", "ping", "ping", "unknown")
   large_requests <- paste0('{"jsonrpc":"2.0","method":"', methods, '","id":', large_ids, "}")
-  no_data_tools <- c("get_practice_data", "request_run",
-                     if (config$platform == "darwin") "try_code")
+  no_data_tools <- c("try_code", "request_packages", "request_run", "get_status")
   no_data <- vapply(no_data_tools, function(name) {
     request(name, "tools/call", list(name = name))
   }, character(1L))
@@ -151,11 +150,10 @@ check_server <- function() {
   stopifnot(all(vapply(first, function(reply) is.numeric(reply$id), logical(1))),
             identical(vapply(first, function(reply) as.integer(reply$id), integer(1)), 1:5))
   hello <- first[[1L]]$result
-  practice <- if (config$platform == "darwin") text$practice_mac else text$practice_external
   stopifnot(identical(hello$protocolVersion, "2024-11-05"),
             identical(hello$capabilities$tools, package_ns$empty_object()),
             identical(hello$serverInfo$name, config$name),
-            identical(hello$instructions, paste(text$instructions, practice)),
+            identical(hello$instructions, paste(text$instructions, text$practice_rule, text$pick_rule)),
             first[[3L]]$error$code == -32601L, first[[4L]]$error$code == -32601L)
   listed <- first[[2L]]$result$tools
   names(listed) <- vapply(listed, "[[", character(1L), "name")
@@ -163,11 +161,10 @@ check_server <- function() {
   schema_sizes <- vapply(listed, function(tool) {
     nchar(enc2utf8(package_ns$encode_json(tool$inputSchema)), type = "bytes")
   }, integer(1L))
-  stopifnot(identical(names(listed), c("describe_data", "get_practice_data",
-                                     if (config$platform == "darwin") "try_code",
+  stopifnot(identical(names(listed), c("describe_data", "try_code",
                                      "request_packages", "request_run", "get_status")),
             isTRUE(listed$describe_data$annotations$readOnlyHint),
-            identical(listed$get_practice_data$inputSchema$properties, package_ns$empty_object()),
+            identical(listed$describe_data$inputSchema$properties, package_ns$empty_object()),
             identical(run$annotations$readOnlyHint, FALSE),
             identical(run$annotations$destructiveHint, FALSE),
             all(vapply(listed, function(tool) identical(tool$annotations$openWorldHint, FALSE), logical(1L))),
@@ -177,7 +174,8 @@ check_server <- function() {
             identical(run$inputSchema$properties$packages$type, "array"),
             all(schema_sizes < 4800L))
   content <- first[[5L]]$result$content
-  stopifnot(identical(content, list(list(type = "text", text = paste(text$connected, text$pick_rule, sep = "\n\n")))))
+  stopifnot(isTRUE(first[[5L]]$result$isError),
+            identical(content, list(list(type = "text", text = text$no_live_session))))
 
   invalid <- replies[5L + seq_along(codes)]
   stopifnot(identical(vapply(invalid, function(reply) as.integer(reply$error$code), integer(1)), codes),
@@ -197,7 +195,7 @@ check_server <- function() {
   for (index in seq_along(no_data_tools)) {
     reply <- replies[[null_index + length(large_ids) + index]]
     stopifnot(identical(reply$id, no_data_tools[[index]]),
-              identical(reply$result$content, list(list(type = "text", text = text$connected))))
+              isTRUE(reply$result$isError), identical(reply$result$content, content))
   }
   pong <- replies[[length(replies)]]
   stopifnot(identical(replies[[length(replies) - 1L]]$id, long_id),
@@ -218,7 +216,7 @@ check_server <- function() {
 
 check_handler_output <- function() {
   handle <- package_ns$handle_mcp_line
-  environment(handle) <- list2env(list(dispatch_mcp = function(request, text, server_info, queue, inbox) {
+  environment(handle) <- list2env(list(dispatch_mcp = function(request, text, server_info, inbox) {
     cat("Printed by the handler\n")
     list(jsonrpc = "2.0", id = request$id, result = package_ns$empty_object())
   }), parent = package_ns)
@@ -228,3 +226,16 @@ check_handler_output <- function() {
 
 check_handler_output()
 check_server()
+
+local({
+  script <- tempfile(fileext = ".R")
+  output <- tempfile()
+  errors <- tempfile()
+  package_lib <- dirname(getNamespaceInfo(package_ns, "path"))
+  writeLines(c(paste0(".libPaths(c(", package_ns$r_path_literal(package_lib), ", .libPaths()))"),
+               "library(rstatmcp)",
+               'stopifnot(!any(c("openssl", "later") %in% loadedNamespaces()))',
+               'stopifnot(is.null(asNamespace("rstatmcp")$.live_state$session))'), script, useBytes = TRUE)
+  stopifnot(system2(config$command, c("--vanilla", shQuote(script)), stdout = output, stderr = errors,
+                    timeout = 15L) == 0L, file.size(output) == 0L, file.size(errors) == 0L)
+})
