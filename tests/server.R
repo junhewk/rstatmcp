@@ -24,10 +24,10 @@ check_stream <- function(root, command, args) {
   output <- file.path(root, "live.stdout")
   errors <- file.path(root, "live.stderr")
   stopifnot(system2("mkfifo", shQuote(input)) == 0L)
+  deadline <- Sys.time() + 3
   stopifnot(system2(command, args, stdin = input, stdout = output, stderr = errors,
                     wait = FALSE) == 0L)
 
-  deadline <- Sys.time() + 10
   writer <- NULL
   while (is.null(writer) && Sys.time() < deadline) {
     writer <- suppressWarnings(tryCatch(fifo(input, open = "wb", blocking = FALSE),
@@ -82,6 +82,9 @@ check_server <- function() {
   locale <- if (config$platform == "win32") "" else config$env$LANG
   script <- file.path(root, "launcher.R")
   launcher <- package_ns$launcher_source(config$name, package_lib, jsonlite_lib, locale)
+  stopifnot(endsWith(launcher, "server()\n"))
+  launcher <- paste0(substr(launcher, 1L, nchar(launcher) - nchar("server()\n")),
+                     "server(", package_ns$r_path_literal(file.path(root, "queue")), ")\n")
   stopifnot(all(as.integer(charToRaw(launcher)) < 128L))
   env_check <- 'stopifnot(all(is.na(Sys.getenv(c("LANG", "LC_ALL"), unset = NA_character_))))\n'
   writeBin(charToRaw(paste0(env_check, launcher)), script)
@@ -99,7 +102,7 @@ check_server <- function() {
   bad <- c("", " \t\r", "{broken", "[]", paste0("[", request(1L, "ping"), "]"), "true", "null",
            request(NULL, "ping"), request(method = "ping"), request(1.5, "ping"),
            request(6L, "tools/call", list(name = "other")),
-           request(7L, "tools/call", list(name = "describe_data", arguments = list(extra = TRUE))),
+           request(7L, "tools/call", 7L),
            request(strrep("x", 70L * 1024L), "ping"))
   versions <- c("2025-03-26", "2025-06-18", "2025-11-25", "1900-01-01")
   later <- vapply(seq_along(versions), function(index) {
@@ -110,10 +113,14 @@ check_server <- function() {
   large_ids <- c("2147483648", "9007199254740991", "9007199254740992", "-9007199254740992")
   methods <- c("ping", "ping", "ping", "unknown")
   large_requests <- paste0('{"jsonrpc":"2.0","method":"', methods, '","id":', large_ids, "}")
+  no_data_tools <- c("preview_fake", "try_analysis", "request_analysis", "get_result")
+  no_data <- vapply(no_data_tools, function(name) {
+    request(name, "tools/call", list(name = name))
+  }, character(1L))
   unicode_id <- "\ud55c\uae00 \U0001f9ea"
   last <- paste0('{"jsonrpc":"2.0","method":"ping","id":"', unicode_id, '"}')
   stopifnot(any(as.integer(charToRaw(last)) >= 128L))
-  followups <- c(later, null_arguments, large_requests, last)
+  followups <- c(later, null_arguments, large_requests, no_data, last)
   bytes <- c(charToRaw(paste0(paste(c(short, bad), collapse = "\n"), "\n")),
              as.raw(c(0xff, 0x0a, 0x00, 0x0a)),
              charToRaw(enc2utf8(paste(followups, collapse = "\r\n"))))
@@ -146,11 +153,31 @@ check_server <- function() {
             identical(hello$instructions, text$instructions),
             first[[3L]]$error$code == -32601L, first[[4L]]$error$code == -32601L)
   listed <- first[[2L]]$result$tools
-  stopifnot(length(listed) == 1L, identical(listed[[1L]]$name, "describe_data"),
+  spec_schema <- listed[[3L]]$inputSchema$properties$spec$oneOf
+  schema_sizes <- vapply(listed, function(tool) {
+    nchar(enc2utf8(package_ns$encode_json(tool$inputSchema)), type = "bytes")
+  }, integer(1L))
+  stopifnot(identical(vapply(listed, "[[", character(1L), "name"),
+                      c("describe_data", no_data_tools)),
             isTRUE(listed[[1L]]$annotations$readOnlyHint),
-            identical(listed[[1L]]$inputSchema$properties, package_ns$empty_object()))
+            identical(listed[[1L]]$inputSchema$properties, package_ns$empty_object()),
+            identical(listed[[4L]]$annotations$readOnlyHint, FALSE),
+            identical(listed[[4L]]$annotations$destructiveHint, FALSE),
+            all(vapply(listed, function(tool) identical(tool$annotations$openWorldHint, FALSE), logical(1L))),
+            identical(listed[[4L]]$inputSchema$required, list("spec", "reason")),
+            listed[[4L]]$inputSchema$properties$reason$maxLength == 500L,
+            length(spec_schema[[1L]]$properties$analysis$oneOf) == 6L,
+            identical(spec_schema[[2L]]$type, "string"), all(schema_sizes < 4800L))
+  example <- tail(strsplit(listed[[3L]]$description, "\n", fixed = TRUE)[[1L]], 1L)
+  checked <- package_ns$validate_spec(example, list(
+    reading = list(type = "number"),
+    group = list(type = "category", categories = list("1", "2")),
+    status = list(type = "category", categories = list("0", "1"))
+  ), text)
+  stopifnot(length(checked$spec$derive) == 1L, length(checked$spec$filter) == 1L,
+            identical(checked$spec$analysis$type, "chisq"))
   content <- first[[5L]]$result$content
-  stopifnot(identical(content, list(list(type = "text", text = text$example))))
+  stopifnot(identical(content, list(list(type = "text", text = text$connected))))
 
   invalid <- replies[5L + seq_along(codes)]
   stopifnot(identical(vapply(invalid, function(reply) as.integer(reply$error$code), integer(1)), codes),
@@ -167,6 +194,10 @@ check_server <- function() {
   stopifnot(all(vapply(seq_along(large_ids), function(index) {
     grepl(paste0('"id":', large_ids[[index]], "[,}]"), lines[[large_indices[[index]]]])
   }, logical(1L))), replies[[tail(large_indices, 1L)]]$error$code == -32601L)
+  for (index in seq_along(no_data_tools)) {
+    reply <- replies[[null_index + length(large_ids) + index]]
+    stopifnot(identical(reply$id, no_data_tools[[index]]), identical(reply$result$content, content))
+  }
   pong <- replies[[length(replies)]]
   stopifnot(identical(pong$id, unicode_id), identical(pong$result, package_ns$empty_object()))
 
@@ -185,7 +216,7 @@ check_server <- function() {
 
 check_handler_output <- function() {
   handle <- package_ns$handle_mcp_line
-  environment(handle) <- list2env(list(dispatch_mcp = function(request, text, server_info) {
+  environment(handle) <- list2env(list(dispatch_mcp = function(request, text, server_info, queue) {
     cat("Printed by the handler\n")
     list(jsonrpc = "2.0", id = request$id, result = package_ns$empty_object())
   }), parent = package_ns)

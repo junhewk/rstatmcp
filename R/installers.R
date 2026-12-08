@@ -68,8 +68,8 @@ ensure_directory <- function(path, text) {
   invisible(path)
 }
 
-write_atomic <- function(path, bytes, text, mode = NULL) {
-  temporary <- tempfile(tmpdir = dirname(path))
+write_atomic <- function(path, bytes, text, mode = NULL, staging = dirname(path)) {
+  temporary <- tempfile(tmpdir = staging)
   on.exit(unlink(temporary, expand = FALSE))
   output <- file(temporary, open = "wb")
   tryCatch({
@@ -78,11 +78,19 @@ write_atomic <- function(path, bytes, text, mode = NULL) {
     }
     writeBin(bytes, output)
   }, finally = close(output))
-  mode_set <- is.null(mode) || isTRUE(Sys.chmod(temporary, mode, use_umask = FALSE))
-  if (!mode_set || !suppressWarnings(file.rename(temporary, path))) {
+  if (!is.null(mode) && !isTRUE(Sys.chmod(temporary, mode, use_umask = FALSE))) {
     stop(text$replace_file, " ", path, call. = FALSE)
   }
-  invisible(path)
+  attempts <- if (.Platform$OS.type == "windows") 6L else 1L
+  for (attempt in seq_len(attempts)) {
+    if (suppressWarnings(file.rename(temporary, path))) {
+      return(invisible(path))
+    }
+    if (attempt < attempts) {
+      Sys.sleep(0.05)
+    }
+  }
+  stop(text$replace_file, " ", path, call. = FALSE)
 }
 
 write_json_file <- function(path, value, text) {
@@ -273,8 +281,8 @@ prepare_chatgpt <- function(config, data_dir, home) {
                                   developerName = config$author$name, category = "Productivity",
                                   defaultPrompt = list(text$default_prompt)))
   skill <- paste(c("---", paste("name:", name),
-                   "description: Use describe_data to check the local R connection in Work.",
-                   "---", "", text$instructions, ""), collapse = "\n")
+                   "description: Use the local R tools in Work.",
+                   "---", "", text$skill_instructions, ""), collapse = "\n")
   write_json_file(file.path(folder, ".mcp.json"),
                   list(mcpServers = structure(list(server), names = name)), text)
   write_atomic(file.path(skill_dir, "SKILL.md"), charToRaw(enc2utf8(skill)), text)

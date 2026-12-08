@@ -14,9 +14,17 @@ is_json_string <- function(value) {
   is.character(value) && length(value) == 1L && !is.na(value)
 }
 
+is_json_array <- function(value) {
+  is.list(value) && is.null(names(value))
+}
+
+is_json_number <- function(value) {
+  is.numeric(value) && !is.complex(value) && length(value) == 1L && is.finite(value)
+}
+
 encode_json <- function(value, pretty = FALSE) {
   as.character(jsonlite::toJSON(value, auto_unbox = TRUE, null = "null",
-                               digits = NA, pretty = pretty))
+                               na = "null", digits = NA, pretty = pretty))
 }
 
 utf8_text <- function(bytes) {
@@ -31,8 +39,17 @@ utf8_text <- function(bytes) {
   value
 }
 
+read_file_bytes <- function(path) {
+  input <- file(path, open = "rb")
+  on.exit(close(input))
+  # Size and contents must come from the same open file during atomic replacement.
+  seek(input, where = 0L, origin = "end")
+  size <- seek(input, where = 0L, origin = "start")
+  readBin(input, "raw", n = size)
+}
+
 read_json_text <- function(path) {
-  utf8_text(readBin(path, "raw", n = file.size(path)))
+  utf8_text(read_file_bytes(path))
 }
 
 read_json_file <- function(path) {

@@ -14,7 +14,7 @@ rpc_id <- function(request) {
   NULL
 }
 
-dispatch_mcp <- function(request, text, server_info) {
+dispatch_mcp <- function(request, text, server_info, queue = queue_directory()) {
   id <- rpc_id(request)
   if (!is_json_object(request) || !identical(request[["jsonrpc"]], "2.0") ||
       !is_json_string(request[["method"]])) {
@@ -42,29 +42,20 @@ dispatch_mcp <- function(request, text, server_info) {
            serverInfo = server_info, instructions = text$instructions)
     },
     ping = empty_object(),
-    "tools/list" = list(tools = list(list(
-      name = "describe_data",
-      description = text$instructions,
-      inputSchema = list(type = "object", properties = empty_object(),
-                         additionalProperties = FALSE),
-      annotations = list(readOnlyHint = TRUE)
-    ))),
+    "tools/list" = list(tools = tool_definitions(text)),
     "tools/call" = {
-      if (!is_json_object(params) || !identical(params[["name"]], "describe_data")) {
+      if (!is_json_object(params) || !is_json_string(params[["name"]]) ||
+          !(params[["name"]] %in% names(text$tool_descriptions))) {
         return(rpc_error(id, -32602L, "Unknown tool or invalid params"))
       }
-      arguments <- params[["arguments"]]
-      if (!is.null(arguments) && (!is_json_object(arguments) || length(arguments) > 0L)) {
-        return(rpc_error(id, -32602L, "describe_data does not accept arguments"))
-      }
-      list(content = list(list(type = "text", text = text$example)))
+      call_queue_tool(params[["name"]], params[["arguments"]], queue, text)
     },
     return(rpc_error(id, -32601L, "Method not found"))
   )
   list(jsonrpc = "2.0", id = id, result = result)
 }
 
-handle_mcp_line <- function(bytes, text, server_info) {
+handle_mcp_line <- function(bytes, text, server_info, queue = queue_directory()) {
   sink(stderr())
   on.exit(sink())
 
@@ -78,12 +69,12 @@ handle_mcp_line <- function(bytes, text, server_info) {
   if (inherits(request, "error")) {
     return(rpc_error(NULL, -32700L, "Parse error"))
   }
-  tryCatch(dispatch_mcp(request, text, server_info), error = function(error) {
+  tryCatch(dispatch_mcp(request, text, server_info, queue), error = function(error) {
     rpc_error(rpc_id(request), -32603L, "Internal error")
   })
 }
 
-serve_stdio <- function() {
+serve_stdio <- function(queue = queue_directory()) {
   name <- package_name()
   text <- install_text()
   server_info <- list(name = name, version = as.character(getNamespaceVersion(name)))
@@ -102,7 +93,7 @@ serve_stdio <- function() {
       reply <- if (oversized) {
         rpc_error(NULL, -32700L, "Message exceeds the line size limit")
       } else if (used > 0L) {
-        handle_mcp_line(buffer[seq_len(used)], text, server_info)
+        handle_mcp_line(buffer[seq_len(used)], text, server_info, queue)
       }
       if (!is.null(reply)) {
         writeLines(wire_json(reply), stdout(), useBytes = TRUE)

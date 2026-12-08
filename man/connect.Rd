@@ -16,7 +16,8 @@ or start a new Work conversation in ChatGPT. Ask the app to call
 }
 \details{
 The installed server starts the R version used to call \code{connect()}.
-The connection check returns a fixed example. Run \code{connect()} again
+The connection check confirms the R connection and describes any dataset
+already prepared with \code{\link{add_data}}. Run \code{connect()} again
 after updating R or the package.
 }
 \value{

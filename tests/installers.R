@@ -115,8 +115,8 @@ stopifnot(identical(plugin$mcpServers, "./.mcp.json"), identical(plugin$skills, 
           identical(mcp$env, config$env), mcp$startup_timeout_sec == 10L,
           identical(launcher_before, charToRaw(config$launcher)),
           !file.exists(file.path(plugin_dir, "launcher.R")),
-          text$instructions %in% readLines(file.path(plugin_dir, "skills", name, "SKILL.md"),
-                                          encoding = "UTF-8"))
+          text$skill_instructions %in% readLines(file.path(plugin_dir, "skills", name, "SKILL.md"),
+                                                encoding = "UTF-8"))
 
 # The second connect refreshes R paths while the MCP configuration stays byte-identical.
 stopifnot(identical(package_ns$prepare_chatgpt(current_config, data_dir, home), link),
