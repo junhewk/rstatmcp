@@ -1,3 +1,7 @@
+# rstatmcp 0.3.1
+
+- On Windows, requests from the 'ChatGPT' sandbox no longer depend on seeing the 'RStudio' process, which belongs to a different user there.
+
 # rstatmcp 0.3.0
 
 - Console messages, menus, and result pages follow the R session language, with English and Korean available. AI tool instructions and generated installer text use English.

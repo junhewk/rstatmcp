@@ -91,8 +91,9 @@ read_inbox_session <- function(inbox) {
 session_marker <- function(inbox, token) file.path(inbox, paste0("live-", token))
 
 session_process_alive <- function(pid) {
-  # The macOS sandbox may hide the open R process. Use its marker there.
-  if (identical(Sys.info()[["sysname"]], "Darwin")) return(TRUE)
+  # The ChatGPT sandbox can hide the open R process. On Windows it may also run as another user.
+  # Only the session marker counts there.
+  if (!identical(Sys.info()[["sysname"]], "Linux")) return(TRUE)
   !is.na(tools::psnice(as.integer(pid)))
 }
 
