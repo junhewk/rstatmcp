@@ -108,7 +108,7 @@ run_review_item <- function(item, queue, home, platform, text, ask, confirm, ses
                                           allow_unsandboxed = TRUE), text)
   if (!is.null(failure)) return(c(failure, folder))
   failure <- review_run_failure({
-    script <- analysis_script(item$code, dataset$columns, text)
+    script <- analysis_script(item$code, dataset$columns, dataset_text(dataset, text))
     write_atomic(file.path(output, "analysis.R"), charToRaw(enc2utf8(script)), text)
     list(ok = TRUE)
   }, text)
@@ -126,7 +126,7 @@ audit_row <- function(values) {
 log_review <- function(home, item, decision, outcome, text, number = item$id, time = Sys.time()) {
   root <- results_directory(home)
   ensure_directory(root, text)
-  log <- file.path(root, text$log_filename)
+  log <- file.path(root, "log.csv")
   decisions <- c(run = text$run, decline = text$decline, later = text$later)
   outcomes <- unlist(text$log_outcomes)
   bom <- as.raw(c(239, 187, 191))
@@ -226,7 +226,7 @@ show_real_results <- function(directory, text, viewer = getOption("viewer")) {
     paste0('<img alt="" src="data:image/png;base64,', image$data, '">')
   }, character(1L))
   html <- paste0(
-    '<!doctype html><html lang="ko"><head><meta charset="utf-8">',
+    '<!doctype html><html lang="', attr(text, "language"), '"><head><meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'">',
     '<title>', text$real_figures, '</title>',
@@ -241,7 +241,7 @@ show_real_results <- function(directory, text, viewer = getOption("viewer")) {
 }
 
 review <- function() {
-  text <- install_text()
+  text <- user_text()
   if (!interactive()) stop(simpleError(text$review_interactive))
   resume <- pause_listener()
   on.exit(resume())

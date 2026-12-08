@@ -1,6 +1,7 @@
 library(rstatmcp)
 package_ns <- asNamespace("rstatmcp")
-text <- package_ns$install_text()
+text <- package_ns$user_text("en")
+ai <- package_ns$ai_text()
 
 check_profile <- function(root) {
   home <- file.path(root, 'user "home"')
@@ -40,9 +41,10 @@ check_worker <- function(root) {
     'stopifnot(identical(Sys.getenv("RSTATMCP_TEST_INHERITED"), ""))',
     'stopifnot(identical(names(data), "score"))',
     'global_probe <- TRUE',
-    'stopifnot(exists("global_probe", envir = globalenv(), inherits = FALSE))',
+    'stopifnot(exists("global_probe", envir = environment(), inherits = FALSE))',
+    'stopifnot(!exists("data", envir = globalenv(), inherits = FALSE))',
     'staged <- list.files(commandArgs(TRUE)[[1L]], recursive = TRUE, all.files = TRUE)',
-    'stopifnot(all(staged %in% c("runner.R", "ko.json", "code.R", "startup.log")))',
+    'stopifnot(all(staged %in% c("runner.R", "settings.json", "code.R", "startup.log")))',
     'mean(data$score)',
     'message("recorded message")',
     'warning("recorded warning")',
@@ -52,8 +54,8 @@ check_worker <- function(root) {
     sep = "\n"
   )
   data <- data.frame(score = c(1, 3, 5))
-  run <- function(code, directory) {
-    package_ns$run_worker(code, data, directory, text, "linux", root, allow_unsandboxed = TRUE)
+  run <- function(code, directory, labels = text) {
+    package_ns$run_worker(code, data, directory, labels, "linux", root, allow_unsandboxed = TRUE)
   }
   inherited <- Sys.getenv("RSTATMCP_TEST_INHERITED", unset = NA_character_)
   Sys.setenv(RSTATMCP_TEST_INHERITED = "parent only")
@@ -81,17 +83,21 @@ check_worker <- function(root) {
   }
   pdf <- package_ns$read_file_bytes(file.path(output, "second.pdf"))
   stopifnot(rawToChar(head(pdf, 4L)) == "%PDF", grepl("%%EOF", rawToChar(tail(pdf, 10L)), fixed = TRUE))
-  failure <- run('1\nstop("worker error")\n2', errors)
+  korean <- package_ns$user_text("ko")
+  failure <- run('1\nstop("worker error")\n2', errors, korean)
   failure_log <- readLines(file.path(errors, "output.txt"), encoding = "UTF-8")
   stopifnot(!failure$ok, failure$expression == 2L, identical(failure$message, "worker error"),
             length(failure_log) == 2L, identical(failure_log[[2L]], "[1] 1"))
+  if (isTRUE(l10n_info()[["UTF-8"]])) {
+    stopifnot(identical(failure_log[[1L]], sprintf(korean$real_run_header, "3", "1")))
+  }
   blocked <- tryCatch(package_ns$run_worker("1", data, errors, text, "linux", root), error = identity)
   stopifnot(inherits(blocked, "error"))
 
   columns <- list(score = list(type = "number", range = list(1, 5), digits = 1L))
   practice <- package_ns$run_practice(
     'stopifnot(nrow(data) == 200L, identical(names(data), "score"))',
-    columns, text, "linux", root
+    columns, ai, "linux", root
   )
   stopifnot(practice$ok)
 
@@ -129,9 +135,9 @@ check_review <- function(root) {
   wire <- character()
   exchange_contents <- character()
   tool <- function(name, arguments = NULL, text_only = TRUE, error = FALSE) {
-    console <- utils::capture.output(result <- package_ns$relay_call(name, arguments, inbox, text,
+    console <- utils::capture.output(result <- package_ns$relay_call(name, arguments, inbox, ai,
       sleep = function(delay) {
-        stopifnot(package_ns$listen_once(live, queue, home, text))
+        stopifnot(package_ns$listen_once(live, queue, home, ai, user = text))
         paths <- list.files(inbox, pattern = "\\.json$", full.names = TRUE, recursive = TRUE)
         exchange_contents <<- c(exchange_contents, vapply(paths, package_ns$read_json_text, character(1L)))
       }))
@@ -145,7 +151,7 @@ check_review <- function(root) {
   request <- function(id, code) {
     reply <- tool("request_run", list(code = code, summary = "\ucd5c\ub313\uac12\uc744 \ucd9c\ub825\ud569\ub2c8\ub2e4.",
                                      packages = list()))
-    stopifnot(identical(reply, sprintf(text$request_queued, id)))
+    stopifnot(identical(reply, sprintf(ai$request_queued, id)))
   }
   status <- function(id) tool("get_status", list(id = id))
   invisible(tool("describe_data"))
@@ -175,13 +181,13 @@ check_review <- function(root) {
                 sprintf('writeBin(jsonlite::base64_dec(paste0("%s", "%s")), "real.png")',
                         substr(real_png, 1L, 40L), substring(real_png, 41L)), sep = "\n")
   request(1L, code)
-  stopifnot(identical(status(1L), sprintf(text$request_waiting, 1L)))
+  stopifnot(identical(status(1L), sprintf(ai$request_waiting, 1L)))
 
   results <- file.path(home, "rstatmcp-results")
   old_result <- file.path(results, paste0(Sys.Date(), "_1"))
   stopifnot(dir.create(old_result, recursive = TRUE))
   writeLines("previous run", file.path(old_result, "output.txt"))
-  log <- file.path(results, text$log_filename)
+  log <- file.path(results, "log.csv")
   history <- paste0(
     package_ns$audit_row(c("time", "number", "summary", "decision", "outcome")),
     package_ns$audit_row(c("2026-01-01 10:00:00 +0900", "99", text$packages_summary, "decline", "declined"))
@@ -196,16 +202,18 @@ check_review <- function(root) {
             identical(session$id, dataset_id),
             identical(names(session$data), names(dataset$columns)),
             identical(package_ns$read_dataset(queue, text)$id, dataset_id),
-            identical(done, list(list(type = "text", text = sprintf(text$request_done, 1L)))),
+            identical(done, list(list(type = "text", text = sprintf(ai$request_done, 1L)))),
             identical(package_ns$read_file_bytes(file.path(approved$output, "real.png")),
                       jsonlite::base64_dec(real_png)),
-            !dir.exists(file.path(results, text$practice_folder)),
+            !dir.exists(file.path(results, "practice")),
             any(grepl(marker, readLines(file.path(approved$output, "output.txt")), fixed = TRUE)))
   viewer_page <- NULL
   local_output <- utils::capture.output(package_ns$show_real_results(approved$output, text,
     viewer = function(path) viewer_page <<- path))
+  html <- package_ns$read_json_text(viewer_page)
   stopifnot(marker %in% trimws(local_output), identical(dirname(viewer_page), tempdir()),
-            grepl(paste0("data:image/png;base64,", real_png), package_ns$read_json_text(viewer_page), fixed = TRUE),
+            grepl('<html lang="en">', html, fixed = TRUE),
+            grepl(paste0("data:image/png;base64,", real_png), html, fixed = TRUE),
             !exists("data", envir = .GlobalEnv, inherits = FALSE),
             !exists("score", envir = .GlobalEnv, inherits = FALSE))
   script <- package_ns$read_json_text(file.path(approved$output, "analysis.R"))
@@ -219,13 +227,13 @@ check_review <- function(root) {
             identical(basename(failed$result$output), paste0(Sys.Date(), "_03")),
             marker %in% failed$console, !length(prompts), picks == 1L,
             identical(failed$console[[1L]], text$real_failed),
-            identical(status(2L), sprintf(text$request_failed, 2L)),
+            identical(status(2L), sprintf(ai$request_failed, 2L)),
             identical(package_ns$read_queue_result(queue, 2L, text), list(state = "failed")))
 
   # Old records may include a previously shared real error.
   package_ns$write_queue_json(package_ns$result_path(queue, 2L),
                               package_ns$encode_json(list(state = "failed", shared_error = marker)), text)
-  stopifnot(identical(status(2L), sprintf(text$request_failed, 2L)))
+  stopifnot(identical(status(2L), sprintf(ai$request_failed, 2L)))
   package_ns$write_queue_json(package_ns$result_path(queue, 2L), '{"state":"failed"}', text)
 
   assign("live_previous", 1L, envir = .GlobalEnv)
@@ -241,12 +249,12 @@ check_review <- function(root) {
             identical(package_ns$request_ids(queue), 1:2))
   package_ns$clear_review_session(session)
 
-  stopifnot(identical(tool("request_packages", list(packages = list("stats"))), sprintf(text$request_queued, 3L)),
+  stopifnot(identical(tool("request_packages", list(packages = list("stats"))), sprintf(ai$request_queued, 3L)),
             identical(perform(3L, "decline")$result$state, "declined"),
-            identical(status(3L), sprintf(text$request_declined, 3L)),
-            identical(tool("request_packages", list(packages = list("stats"))), sprintf(text$request_queued, 4L)),
+            identical(status(3L), sprintf(ai$request_declined, 3L)),
+            identical(tool("request_packages", list(packages = list("stats"))), sprintf(ai$request_queued, 4L)),
             identical(perform(4L)$result$state, "done"),
-            identical(status(4L), sprintf(text$packages_done, 4L)))
+            identical(status(4L), sprintf(ai$packages_done, 4L)))
 
   bypass <- list(type = "run", dataset_id = dataset_id, code = "data <- iris", summary = text$practice_range,
                  packages = list())
@@ -254,7 +262,7 @@ check_review <- function(root) {
   rechecked <- perform(5L)
   stopifnot(identical(rechecked$result$state, "failed"), picks == 1L,
             text$data_replaced %in% rechecked$console,
-            identical(status(5L), sprintf(text$request_failed, 5L)))
+            identical(status(5L), sprintf(ai$request_failed, 5L)))
 
   bytes <- package_ns$read_file_bytes(log)
   stopifnot(identical(head(bytes, 3L), as.raw(c(239, 187, 191))))

@@ -1,11 +1,5 @@
-command_usage <- function(launcher) {
-  paste(launcher, c(
-    "describe_data",
-    'try_code "title" code.R ["title" code.R ...]',
-    'request_run "summary" code.R [package ...]',
-    "request_packages package ...",
-    "get_status 1"
-  ))
+command_usage <- function(launcher, text = ai_text()) {
+  paste(launcher, unlist(text$command_usage, use.names = FALSE))
 }
 
 read_command_code <- function(path, text) {
@@ -70,7 +64,7 @@ print_command_result <- function(result, name, text) {
 }
 
 run_command <- function(arguments, inbox = request_inbox(text)) {
-  text <- install_text()
+  text <- ai_text()
   name <- arguments[[1L]]
   values <- arguments[-1L]
   count <- length(values)
@@ -84,7 +78,7 @@ run_command <- function(arguments, inbox = request_inbox(text)) {
   )
   if (!valid) {
     launcher <- if (.Platform$OS.type == "windows") "run.cmd" else "sh run.sh"
-    writeLines(enc2utf8(c(text$command_invalid, command_usage(launcher))), stdout(), useBytes = TRUE)
+    writeLines(enc2utf8(c(text$command_invalid, command_usage(launcher, text))), stdout(), useBytes = TRUE)
     return(1L)
   }
   calls <- if (name == "try_code") {

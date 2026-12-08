@@ -1,6 +1,7 @@
 library(rstatmcp)
 package_ns <- asNamespace("rstatmcp")
-text <- package_ns$install_text()
+text <- package_ns$user_text("en")
+ai <- package_ns$ai_text()
 stopifnot(length(formals(add_data)) == 0L)
 number_range <- package_ns$number_range
 stopifnot(identical(number_range(rep(42:58, each = 10L)), c(42, 58)),
@@ -44,7 +45,7 @@ if (isTRUE(l10n_info()[["UTF-8"]])) {
 root <- tempfile("data-tools-")
 stopifnot(dir.create(root))
 queue <- file.path(root, "queue")
-path_prefix <- if (isTRUE(l10n_info()[["UTF-8"]])) paste0(text$column_prefix, " ") else ""
+path_prefix <- if (isTRUE(l10n_info()[["UTF-8"]])) "\ud55c\uae00 " else ""
 path <- file.path(root, paste0(path_prefix, "PRIVATE_CSV_PATH 'source'.csv"))
 
 csv_text <- function(columns) {
@@ -64,7 +65,7 @@ merge[4:11] <- "PRIVATE_SMALL_OTHER"
 years <- rep(seq.int(1990L, 2020L, by = 3L), length.out = size)
 people <- paste0(intToUtf8(0xac00L), intToUtf8(0xac00L + seq_len(24L), multiple = TRUE))
 code_name <- paste0(intToUtf8(96L), 'system("x")', intToUtf8(96L))
-korean_name <- paste0(text$column_prefix, "-check")
+korean_name <- "\ud55c\uae00-check"
 columns <- list(
   paste0("PRIVATE_PERSON_", seq_len(size)), glucose, arm, merge, sprintf("%d-01-02", years),
   as.character(rep(seq(0.5, 7.5, by = 0.5), length.out = size)),
@@ -103,6 +104,20 @@ for (bad in c(one_row, empty, paste0(path, ".missing"))) {
 stopifnot(!dir.exists(queue))
 
 profiles <- package_ns$inspect_data(original, text)
+choose <- package_ns$choose_columns
+environment(choose) <- list2env(list(readline = function(prompt) ""), parent = package_ns)
+menu_calls <- 0L
+consent <- utils::capture.output(selected <- choose(profiles["glucose"], "choose-test", text,
+  menu = function(choices) {
+    stopifnot(identical(choices, c(text$save_data, text$choose_again, text$cancel_data)))
+    menu_calls <<- menu_calls + 1L
+    cat("Save menu\n")
+    1L
+  }))
+stopifnot(selected$id == "choose-test", menu_calls == 1L,
+          identical(tail(consent, 2L), c(text$live_consent, "Save menu")),
+          grepl("~/rstatmcp-results", text$live_consent, fixed = TRUE))
+
 stopifnot(identical(profiles$patient_name$choice$reason, text$hidden_name),
           identical(profiles[[korean_private]]$choice$reason, text$hidden_name),
           identical(profiles$people$choice$reason, text$hidden_people_names),
@@ -118,7 +133,7 @@ stopifnot(identical(profiles$patient_name$choice$reason, text$hidden_name),
 set.seed(713L)
 seed <- .Random.seed
 prepared <- package_ns$prepare_dataset(profiles)
-invisible(package_ns$practice_data(prepared$columns))
+invisible(package_ns$make_practice_data(prepared$columns))
 stopifnot(identical(seed, .Random.seed), !dir.exists(queue))
 rm(".Random.seed", envir = .GlobalEnv)
 package_ns$write_dataset(prepared, queue, text)
@@ -130,7 +145,7 @@ dataset <- package_ns$read_dataset(queue, text)
 stopifnot(setequal(names(dataset), c("id", "columns")),
           !any(c("patient_name", "people", "serial", "all_missing", "constant") %in% names(dataset$columns)),
           dataset$columns[[code_name]]$digits == 1L)
-practice <- package_ns$practice_data(dataset$columns)
+practice <- package_ns$make_practice_data(dataset$columns)
 stopifnot(nrow(practice) == 200L, identical(names(practice), names(active)),
           identical(levels(practice$merge), levels(active$merge)),
           all(vapply(practice, function(values) sum(is.na(values)) == 4L, logical(1L))),
@@ -150,7 +165,7 @@ environment(request_run) <- list2env(list(
 call <- package_ns$call_session_tool
 environment(call) <- list2env(list(request_run = request_run), parent = package_ns)
 call_tool <- function(name, arguments = NULL) {
-  response <- call(name, arguments, queue, root, text)
+  response <- call(name, arguments, queue, root, ai, user = text)
   wire <<- c(wire, package_ns$wire_json(list(result = response)))
   response
 }
@@ -158,37 +173,37 @@ message_text <- function(result) result$content[[1L]]$text
 
 description <- call_tool("describe_data")
 stopifnot(identical(message_text(description),
-                    paste(package_ns$describe_snapshot(prepared, text), text$practice_rule, text$pick_rule,
-                          sep = "\n\n")))
-stopifnot(nrow(package_ns$practice_data(package_ns$empty_object())) == 200L)
+                    paste(package_ns$describe_snapshot(prepared, ai), ai$practice_rule, ai$pick_rule,
+                          ai$language_rule, sep = "\n\n")))
+stopifnot(nrow(package_ns$make_practice_data(package_ns$empty_object())) == 200L)
 quoted_name <- paste0(korean_name, '"\\', '); stop("literal") #')
 quoted_levels <- list('"; stop("literal") #', paste0(korean_name, "\\", intToUtf8(0x1f9eaL)))
 quoted <- list(list(type = "category", categories = quoted_levels))
 names(quoted) <- quoted_name
 quoted_dataset <- dataset
 quoted_dataset$columns <- c(dataset$columns, quoted)
-quoted_frame <- package_ns$practice_data(quoted_dataset$columns)
+quoted_frame <- package_ns$make_practice_data(quoted_dataset$columns)
 stopifnot(identical(tail(names(quoted_frame), 1L), quoted_name),
           identical(levels(quoted_frame[[quoted_name]]), unlist(quoted_levels)))
 
-summary <- strrep(text$column_prefix, 500L)
+summary <- strrep("a", 500L)
 arguments <- list(code = "ggplot2::ggplot(data); mean(data$glucose, na.rm = TRUE)",
                   summary = summary, packages = list("survival"))
 queued <- call_tool("request_run", arguments)
 first_request <- package_ns$read_queue_request(queue, 1L, text)
-stopifnot(identical(message_text(queued), sprintf(text$request_queued, 1L)),
+stopifnot(identical(message_text(queued), sprintf(ai$request_queued, 1L)),
           identical(first_request$summary, summary), identical(first_request$code, arguments$code),
           identical(first_request$packages, list("survival", "ggplot2")),
           identical(call_tool("request_run", arguments), queued),
-          identical(message_text(call_tool("get_status", list(id = 1L))), sprintf(text$request_waiting, 1L)))
+          identical(message_text(call_tool("get_status", list(id = 1L))), sprintf(ai$request_waiting, 1L)))
 arguments$summary <- paste0(summary, "x")
 stopifnot(isTRUE(call_tool("request_run", arguments)$isError))
 arguments$summary <- text$practice_range
 arguments$code <- 'base::system("PRIVATE_CSV_PATH")'
 stopifnot(isTRUE(call_tool("request_run", arguments)$isError))
 packages <- call_tool("request_packages", list(packages = list("ggplot2")))
-stopifnot(identical(message_text(packages), sprintf(text$request_queued, 2L)),
-          identical(message_text(call_tool("get_status", list(id = 2L))), sprintf(text$request_waiting, 2L)),
+stopifnot(identical(message_text(packages), sprintf(ai$request_queued, 2L)),
+          identical(message_text(call_tool("get_status", list(id = 2L))), sprintf(ai$request_waiting, 2L)),
           isTRUE(call_tool("request_packages", list(packages = list("curl")))$isError),
           isTRUE(call_tool("describe_data", list(extra = "PRIVATE_PERSON_1"))$isError),
           isTRUE(call_tool("get_status", list(id = 999L))$isError),
@@ -200,8 +215,8 @@ updated <- package_ns$prepare_dataset(profiles)
 package_ns$write_dataset(updated, queue, text)
 old <- package_ns$read_queue_request(queue, 1L, text)
 stopifnot(identical(old$dataset_id, dataset$id), !identical(old$dataset_id, updated$id),
-          identical(message_text(call_tool("get_status", list(id = 1L))), sprintf(text$request_failed, 1L)),
-          identical(message_text(call_tool("get_status", list(id = 2L))), sprintf(text$request_waiting, 2L)))
+          identical(message_text(call_tool("get_status", list(id = 1L))), sprintf(ai$request_failed, 1L)),
+          identical(message_text(call_tool("get_status", list(id = 2L))), sprintf(ai$request_waiting, 2L)))
 
 connected <- file.path(root, "PRIVATE_PROJECT")
 config_dir <- file.path(root, ".codex")

@@ -51,7 +51,7 @@ request_status <- function(queue, id, text) {
   )
 }
 
-request_run <- function(arguments, dataset, queue, home, text, deadline) {
+request_run <- function(arguments, dataset, queue, home, text, user, deadline) {
   item <- validated_request("run", arguments, dataset, text)
   missing <- missing_packages(unlist(item$packages, use.names = FALSE))
   if (length(missing)) {
@@ -59,19 +59,26 @@ request_run <- function(arguments, dataset, queue, home, text, deadline) {
   }
   timeout <- floor(min(45, deadline - as.numeric(Sys.time()) - 1))
   if (timeout < 1L) return(tool_content(text$session_busy, error = TRUE))
-  result <- run_practice(item$code, dataset$columns, text, home = home, timeout = as.integer(timeout))
+  result <- run_practice(item$code, dataset$columns, text, home = home, timeout = as.integer(timeout),
+                         language = attr(user, "language"))
   if (!isTRUE(result$ok)) {
     message <- paste(c(text$practice_failed, result$output, substr(result$message, 1L, 20000L)), collapse = "\n")
-    cat(message, "\n", sep = "")
+    output <- sub(sprintf(text$practice_run_header, "200"), sprintf(user$practice_run_header, "200"),
+                  result$output, fixed = TRUE)
+    if (endsWith(output, text$output_truncated)) {
+      output <- paste0(substr(output, 1L, nchar(output) - nchar(text$output_truncated)), user$output_truncated)
+    }
+    problem <- if (is.null(result$message_key)) result$message else user[[result$message_key]]
+    cat(paste(c(user$practice_failed, output, problem), collapse = "\n"), "\n", sep = "")
     return(tool_content(message, error = TRUE))
   }
   id <- enqueue_request(queue, item, text)
-  cat(sprintf(text$review_request, id, clean_console(item$summary)), "\n",
-      text$review_requests, "\n", sep = "")
+  cat(sprintf(user$review_request, id, clean_console(item$summary)), "\n",
+      user$review_requests, "\n", sep = "")
   tool_content(sprintf(text$request_queued, id))
 }
 
-call_session_tool <- function(name, arguments, queue, home, text, deadline = Inf) {
+call_session_tool <- function(name, arguments, queue, home, text = ai_text(), deadline = Inf, user = user_text()) {
   tryCatch({
     if (is.null(arguments)) arguments <- empty_object()
     if (name %in% c("describe_data", "try_code", "request_run")) {
@@ -85,13 +92,13 @@ call_session_tool <- function(name, arguments, queue, home, text, deadline = Inf
     switch(name,
       describe_data = {
         description <- if (is.null(dataset)) text$connected else describe_snapshot(dataset, text)
-        tool_content(paste(description, text$practice_rule, text$pick_rule, sep = "\n\n"))
+        tool_content(paste(description, text$practice_rule, text$pick_rule, text$language_rule, sep = "\n\n"))
       },
       try_code = {
         title <- check_practice_title(arguments$title, text)
         code <- arguments$code
         if (!is_json_string(code) || !nzchar(code) || nchar(code) > 30000L) argument_error("code", text)
-        result <- run_live_practice(code, title, dataset, home, text, deadline)
+        result <- run_live_practice(code, title, dataset, home, text, user, deadline)
         omitted <- if (result$figures$omitted) sprintf(text$practice_figures_omitted, result$figures$omitted)
         response <- tool_content(paste(c(result$output, omitted), collapse = "\n"), error = !result$ok)
         response$content <- c(response$content, result$figures$items)
@@ -102,7 +109,7 @@ call_session_tool <- function(name, arguments, queue, home, text, deadline = Inf
         item <- validated_request("packages", arguments, NULL, text)
         tool_content(sprintf(text$request_queued, enqueue_request(queue, item, text)))
       },
-      request_run = request_run(arguments, dataset, queue, home, text, deadline),
+      request_run = request_run(arguments, dataset, queue, home, text, user, deadline),
       get_status = {
         id <- arguments$id
         if (!is_json_number(id) || id != trunc(id) || id < 1L || id > .Machine$integer.max) {

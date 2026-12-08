@@ -1,33 +1,38 @@
 practice_marker <- ".rstatmcp_practice_data"
 
-practice_data <- function(columns) {
-  had_seed <- exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
-  seed <- if (had_seed) get(".Random.seed", envir = .GlobalEnv, inherits = FALSE) else NULL
-  kind <- RNGkind()
-  on.exit({
-    suppressWarnings(do.call(RNGkind, as.list(kind)))
-    if (had_seed) {
-      assign(".Random.seed", seed, envir = .GlobalEnv)
-    } else if (exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)) {
-      rm(".Random.seed", envir = .GlobalEnv)
-    }
-  })
-  set.seed(2026L, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
+practice_data <- function() {
+  text <- user_text()
+  dataset <- read_dataset(queue_directory(), text)
+  if (is.null(dataset)) stop(simpleError(text$practice_no_dataset))
+  make_practice_data(dataset$columns)
+}
 
+make_practice_data <- function(columns) {
+  # Use a local Park-Miller generator. Practice never changes R's RNG or .Random.seed.
+  seed <- 2026
+  uniform <- function(size) {
+    values <- numeric(size)
+    for (index in seq_len(size)) {
+      seed <<- (16807 * seed) %% 2147483647
+      values[[index]] <- seed / 2147483647
+    }
+    values
+  }
   data <- data.frame(row.names = seq_len(200L))
   for (name in names(columns)) {
     column <- columns[[name]]
+    probabilities <- uniform(200L)
     if (column$type == "category") {
       levels <- unlist(column$categories, use.names = FALSE)
-      drawn <- factor(sample(levels, 200L, replace = TRUE), levels = levels)
+      drawn <- factor(levels[1L + floor(length(levels) * probabilities)], levels = levels)
     } else {
       lower <- column$range[[1L]]
       upper <- column$range[[2L]]
       digits <- if (is.null(column$digits)) 0L else column$digits
-      drawn <- round(stats::runif(200L, lower, upper), digits)
+      drawn <- round((1 - probabilities) * lower + probabilities * upper, digits)
       drawn <- pmin(upper, pmax(lower, drawn))
     }
-    drawn[sample.int(200L, 4L)] <- NA
+    drawn[order(uniform(200L))[1:4]] <- NA
     data[[name]] <- drawn
   }
   data
@@ -75,7 +80,7 @@ reserve_practice_folder <- function(root, text) {
 }
 
 create_practice_folder <- function(title, home, text) {
-  root <- file.path(results_directory(home), text$practice_folder)
+  root <- file.path(results_directory(home), "practice")
   ensure_directory(root, text)
   reserved <- reserve_practice_folder(root, text)
   on.exit(unlink(reserved$path, recursive = TRUE, expand = FALSE))
@@ -129,7 +134,15 @@ restore_practice_sinks <- function(depth, messages) {
   }
 }
 
-practice_console <- function(code, title, folder, text, deadline) {
+write_practice_line <- function(value) {
+  if (Sys.getlocale("LC_CTYPE") %in% c("C", "POSIX")) {
+    writeLines(enc2utf8(value), useBytes = TRUE)
+  } else {
+    writeLines(value)
+  }
+}
+
+practice_console <- function(code, title, folder, dataset, text, ai, deadline, state) {
   previous_directory <- getwd()
   previous_options <- options()
   on.exit(suspendInterrupts({
@@ -141,25 +154,46 @@ practice_console <- function(code, title, folder, text, deadline) {
   setwd(folder$path)
   depth <- sink.number()
   messages <- sink.number(type = "message")
-  output <- file("output.txt", open = "wt", encoding = "UTF-8")
+  # In the C locale, write UTF-8 package messages through the sink without
+  # trying to convert those bytes from the native ASCII encoding.
+  encoding <- if (Sys.getlocale("LC_CTYPE") %in% c("C", "POSIX")) "" else "UTF-8"
+  output <- file("output.txt", open = "wt", encoding = encoding)
   on.exit(suspendInterrupts({
     restore_practice_sinks(depth, messages)
     close(output)
   }), add = TRUE)
   sink(output, split = TRUE)
-  cat(sprintf(text$practice_heading, folder$number, title), "\n", sep = "")
+  write_practice_line(sprintf(text$practice_heading, folder$number, title))
 
-  with_practice_plots(folder$path, text, {
+  initialize <- !exists("data", envir = .GlobalEnv, inherits = FALSE) || !identical(state$dataset_id, dataset$id)
+  korean_font <- needs_korean_font(
+    code, if (initialize) dataset$columns else get("data", envir = .GlobalEnv, inherits = FALSE),
+    attr(text, "language")
+  )
+  reply_problem <- NULL
+  result <- with_practice_plots(folder$path, text, korean_font, {
     result <- tryCatch(withCallingHandlers({
       elapsed <- min(45, deadline - as.numeric(Sys.time()) - 1)
-      if (elapsed <= 0) stop(simpleError(text$session_busy))
+      if (elapsed <= 0) {
+        reply_problem <- ai$session_busy
+        stop(simpleError(text$session_busy))
+      }
       setTimeLimit(elapsed = elapsed, transient = TRUE)
+      if (initialize) {
+        cat("> data <- rstatmcp::practice_data()\n")
+        eval(quote(data <- rstatmcp::practice_data()), envir = .GlobalEnv)
+        state$dataset_id <- dataset$id
+      }
       expressions <- tryCatch({
         check_code(code, text, require_data = FALSE)
         parse(text = code, keep.source = TRUE, encoding = "UTF-8")
       }, error = identity)
       if (inherits(expressions, "error")) {
         cat(paste0("> ", strsplit(code, "\n", fixed = TRUE)[[1L]], "\n"), sep = "")
+        reply_problem <- tryCatch({
+          check_code(code, ai, require_data = FALSE)
+          conditionMessage(expressions)
+        }, error = conditionMessage)
         stop(expressions)
       }
       source(exprs = expressions, local = .GlobalEnv, echo = TRUE, print.eval = TRUE,
@@ -170,34 +204,53 @@ practice_console <- function(code, title, folder, text, deadline) {
       cat(conditionMessage(message), sep = "")
       tryInvokeRestart("muffleMessage")
     }, warning = function(warning) {
-      cat(gettext("Warning"), ": ", conditionMessage(warning), "\n", sep = "")
+      write_practice_line(paste0(text$warning_prefix, conditionMessage(warning)))
       tryInvokeRestart("muffleWarning")
     }), error = function(error) {
-      list(ok = FALSE, message = paste0(gettext("Error"), ": ", conditionMessage(error)))
+      message <- conditionMessage(error)
+      list(ok = FALSE, message = paste0(text$error_prefix, message),
+           reply = paste0(ai$error_prefix, if (is.null(reply_problem)) message else reply_problem))
     }, interrupt = function(error) {
-      list(ok = FALSE, message = text$practice_interrupted)
+      list(ok = FALSE, message = text$practice_interrupted, reply = ai$practice_interrupted)
     }, finally = setTimeLimit(cpu = Inf, elapsed = Inf))
     restore_practice_sinks(depth + 1L, messages)
-    if (!result$ok) cat(result$message, "\n", sep = "")
-    utils::flush.console()
     result
   })
+  if (!result$ok) write_practice_line(result$message)
+  utils::flush.console()
+  result
 }
 
-run_live_practice <- function(code, title, dataset, home, text, deadline, state = .live_state) {
-  if (!exists("data", envir = .GlobalEnv, inherits = FALSE) || !identical(state$dataset_id, dataset$id)) {
-    assign("data", practice_data(dataset$columns), envir = .GlobalEnv)
-    state$dataset_id <- dataset$id
+practice_transcript <- function(output, result, number, title, user, ai) {
+  heading <- sprintf(user$practice_heading, number, title)
+  if (startsWith(output, heading)) {
+    output <- paste0(sprintf(ai$practice_heading, number, title), substring(output, nchar(heading) + 1L))
   }
+  if (!identical(user$warning_prefix, ai$warning_prefix)) {
+    output <- gsub(paste0("(?m)^", user$warning_prefix), ai$warning_prefix, output, perl = TRUE)
+  }
+  if (!identical(user$plot_copy_failed, ai$plot_copy_failed)) {
+    output <- gsub(user$plot_copy_failed, ai$plot_copy_failed, output, fixed = TRUE)
+  }
+  if (!result$ok) {
+    ending <- paste0(result$message, "\n")
+    if (endsWith(output, ending)) {
+      output <- substr(output, 1L, nchar(output) - nchar(ending))
+    }
+    if (nzchar(output) && !endsWith(output, "\n")) output <- paste0(output, "\n")
+    output <- paste0(output, substr(result$reply, 1L, 20000L), "\n")
+  }
+  output
+}
+
+run_live_practice <- function(code, title, dataset, home, text, user, deadline, state = .live_state) {
   folder <- create_practice_folder(title, home, text)
   on.exit(suspendInterrupts(write_atomic(file.path(folder$path, "practice.R"),
                                         charToRaw(enc2utf8(code)), text)))
-  result <- practice_console(code, title, folder, text, deadline)
+  result <- practice_console(code, title, folder, dataset, user, text, deadline, state)
   result$number <- folder$number
-  result$output <- read_worker_output(folder$path, text)
-  if (!result$ok && !grepl(result$message, result$output, fixed = TRUE)) {
-    result$output <- paste(result$output, substr(result$message, 1L, 20000L), sep = "\n")
-  }
+  result$output <- practice_transcript(read_worker_output(folder$path, text), result, folder$number,
+                                       title, user, text)
   result$figures <- practice_figures(folder$path, result$plots)
   result
 }

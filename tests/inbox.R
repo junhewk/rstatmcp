@@ -1,8 +1,10 @@
 library(rstatmcp)
 package_ns <- asNamespace("rstatmcp")
-text <- package_ns$install_text()
+text <- package_ns$user_text("en")
+ai <- package_ns$ai_text()
 
 check_relay <- function() {
+  text <- ai
   root <- tempfile("relay-test-")
   stopifnot(dir.create(root))
   on.exit(unlink(root, recursive = TRUE))
@@ -37,7 +39,7 @@ check_relay <- function() {
   }
   empty <- call(old, "describe_data")
   stopifnot(identical(message_text(empty),
-                      paste(text$connected, text$practice_rule, text$pick_rule, sep = "\n\n")),
+                      paste(text$connected, text$practice_rule, text$pick_rule, text$language_rule, sep = "\n\n")),
             !length(list.files(inbox, pattern = "^call-")))
 
   dataset <- list(id = "relay-test", columns = list(score = list(type = "number", range = list(0, 9))))
@@ -46,7 +48,7 @@ check_relay <- function() {
   result <- call(old, "describe_data")
   stopifnot(identical(message_text(result),
                       paste(package_ns$describe_snapshot(dataset, text), text$practice_rule,
-                            text$pick_rule, sep = "\n\n")))
+                            text$pick_rule, text$language_rule, sep = "\n\n")))
 
   resume <- package_ns$pause_listener()
   result <- tryCatch(package_ns$relay_call("request_packages", list(packages = list("stats")),
@@ -123,12 +125,14 @@ check_relay <- function() {
 check_relay()
 
 check_saving <- function() {
+  previous <- options(rstatmcp.language = "en")
+  on.exit(options(previous))
   home <- tempfile("save-session-")
   stopifnot(dir.create(home))
   on.exit({
     package_ns$stop_listener()
     unlink(home, recursive = TRUE)
-  })
+  }, add = TRUE)
   home <- package_ns$normalize_directory(home)
   inbox <- file.path(home, "exchange")
   queue <- file.path(home, "temporary", "queue")
@@ -172,7 +176,7 @@ check_saving <- function() {
             !identical(readLines(file.path(runner, "launcher.R")), "old launcher"))
   if (isTRUE(l10n_info()[["UTF-8"]])) stopifnot(tail(messages, 1L) == text$session_ready)
   old <- package_ns$.live_state$session
-  result <- package_ns$relay_call("describe_data", NULL, inbox, text,
+  result <- package_ns$relay_call("describe_data", NULL, inbox, ai,
     sleep = function(delay) later::run_now(timeoutSecs = 1))
   stopifnot(!isTRUE(result$isError), grepl("score", result$content[[1L]]$text, fixed = TRUE))
   invisible(utils::capture.output(add()))

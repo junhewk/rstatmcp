@@ -1,6 +1,6 @@
 library(rstatmcp)
 package_ns <- asNamespace("rstatmcp")
-text <- package_ns$install_text()
+text <- package_ns$user_text("en")
 check <- package_ns$check_code
 
 rejected <- function(code, label = NULL) {

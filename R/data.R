@@ -333,7 +333,7 @@ warn_data_location <- function(path, text, platform = desktop_platform(text),
   if (connected) cat(text$connected_folder, "\n", sep = "")
 }
 
-choose_columns <- function(profiles, id, text) {
+choose_columns <- function(profiles, id, text, menu = utils::menu) {
   repeat {
     show_choices(profiles, text)
     answer <- trimws(readline(text$choose_column))
@@ -343,8 +343,8 @@ choose_columns <- function(profiles, id, text) {
         cat(text$invalid_column, "\n")
         next
       }
-      choice <- utils::menu(c(text$show_number, text$show_category, text$hide_column),
-                            title = display_label(names(profiles)[[index]]))
+      choice <- menu(c(text$show_number, text$show_category, text$hide_column),
+                     title = display_label(names(profiles)[[index]]))
       if (choice == 3L) {
         profiles[[index]]$choice$reason <- text$hidden_user
       } else if (choice > 0L && nchar(names(profiles)[[index]]) <= 60L) {
@@ -357,8 +357,9 @@ choose_columns <- function(profiles, id, text) {
     snapshot <- prepare_dataset(profiles, id)
     cat(describe_snapshot(snapshot, text), "\n", sep = "")
     cat(text$practice_preview, "\n")
-    print(practice_data(snapshot$columns)[1:3, , drop = FALSE], row.names = FALSE)
-    action <- utils::menu(c(text$save_data, text$choose_again, text$cancel_data))
+    print(make_practice_data(snapshot$columns)[1:3, , drop = FALSE], row.names = FALSE)
+    cat(text$live_consent, "\n", sep = "")
+    action <- menu(c(text$save_data, text$choose_again, text$cancel_data))
     if (action == 2L) {
       next
     }
@@ -392,6 +393,7 @@ add_data_file <- function(queue, text, choose_file = file.choose, ask = openssl:
   if (is.null(dataset)) return(invisible(NULL))
   rm(profiles)
   if (!identical(dataset$id, id)) stop(simpleError(text$dataset_changed))
+  dataset$labels <- text[c("column_prefix", "other_category")]
   save_vault(queue, encrypted, dataset, text)
   invisible(gc())
   cat(text$vault_done, "\n", sep = "")
@@ -399,7 +401,7 @@ add_data_file <- function(queue, text, choose_file = file.choose, ask = openssl:
 }
 
 add_data <- function() {
-  text <- install_text()
+  text <- user_text()
   if (!interactive()) stop(text$data_interactive, call. = FALSE)
   resume <- pause_listener()
   on.exit(resume())

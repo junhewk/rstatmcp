@@ -121,7 +121,8 @@ review_vault_data <- function(queue, dataset, session, text, ask) {
     original <- tryCatch(decrypt_vault(parts, password, text), rstatmcp_vault_invalid = function(error) NULL)
     rm(password)
     if (!is.null(original)) {
-      data <- restore_dataset(read_csv_bytes(original$bytes, text), dataset$columns, text)
+      labels <- dataset_text(dataset, text)
+      data <- restore_dataset(read_csv_bytes(original$bytes, labels), dataset$columns, labels)
       rm(original)
       session$data <- data
       session$id <- dataset$id
@@ -131,4 +132,13 @@ review_vault_data <- function(queue, dataset, session, text, ask) {
   }
   session$deferred <- TRUE
   NULL
+}
+
+dataset_text <- function(dataset, text) {
+  # Use the saved names and category labels when reopening the original CSV.
+  keys <- c("column_prefix", "other_category")
+  labels <- dataset$labels
+  if (is.null(labels)) labels <- user_text("ko")
+  text[keys] <- labels[keys]
+  text
 }

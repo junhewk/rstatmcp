@@ -1,7 +1,7 @@
 Sys.unsetenv("R_TESTS")
 library(rstatmcp)
 package_ns <- asNamespace("rstatmcp")
-text <- package_ns$install_text()
+text <- package_ns$ai_text()
 
 check_commands <- function() {
   original_locale <- Sys.getlocale("LC_CTYPE")
@@ -12,7 +12,7 @@ check_commands <- function() {
   }
   locale <- Sys.getlocale("LC_CTYPE")
   utf8 <- isTRUE(l10n_info()[["UTF-8"]])
-  config <- package_ns$installer_config(text)
+  config <- package_ns$installer_config(package_ns$user_text("en"))
   windows <- config$platform == "win32"
   quoted <- function(value) shQuote(value, type = if (windows) "cmd" else "sh")
   root <- tempfile(if (utf8) "\ud55c\uae00 test " else "command test ")
@@ -47,8 +47,7 @@ check_commands <- function() {
     paste0("invisible(Sys.setlocale('LC_CTYPE', ", value(locale), "))"),
     paste0(".libPaths(c(", value(lib), ", .libPaths()))"),
     'ns <- loadNamespace("rstatmcp")',
-    "text <- ns$install_text()",
-    'if (!isTRUE(l10n_info()[["UTF-8"]])) text$practice_folder <- "practice"',
+    "text <- ns$user_text('en')",
     paste0("home <- ", value(root)),
     paste0("stop_file <- ", value(stop_file)),
     "queue <- ns$queue_directory()",
@@ -117,11 +116,10 @@ check_commands <- function() {
 
   packages <- passed(spawn(c("request_packages", "stats", "utils")))
   stopifnot(grepl(sprintf(text$request_queued, 1L), packages, fixed = TRUE))
-  if (utf8) {
-    writeLines("mean(data$score, na.rm = TRUE)", "real code.R")
-    real <- passed(spawn(c("request_run", "\uc2e4\uc81c \ud3c9\uade0", "real code.R", "stats")))
-    stopifnot(grepl(sprintf(text$request_queued, 2L), real, fixed = TRUE))
-  }
+  writeLines("mean(data$score, na.rm = TRUE)", "real code.R")
+  summary <- if (utf8) "\uc2e4\uc81c \ud3c9\uade0" else "Calculate the mean"
+  real <- passed(spawn(c("request_run", summary, "real code.R", "stats")))
+  stopifnot(grepl(sprintf(text$request_queued, 2L), real, fixed = TRUE))
   status <- passed(spawn(c("get_status", "1")))
   stopifnot(grepl(sprintf(text$request_waiting, 1L), status, fixed = TRUE),
             spawn(c("get_status", "abc"))$status == 1L)
@@ -129,6 +127,6 @@ check_commands <- function() {
   input <- file.path(root, "mcp.input")
   writeLines('{"jsonrpc":"2.0","method":"initialize","id":1}', input, useBytes = TRUE)
   hello <- jsonlite::parse_json(passed(spawn(input = input)))
-  stopifnot(hello$id == 1L, identical(hello$result$serverInfo$version, "0.2.1"))
+  stopifnot(hello$id == 1L, identical(hello$result$serverInfo$version, "0.3.0"))
 }
 check_commands()

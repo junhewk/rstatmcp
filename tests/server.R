@@ -1,7 +1,7 @@
 library(rstatmcp)
 package_ns <- asNamespace("rstatmcp")
-text <- package_ns$install_text()
-config <- package_ns$installer_config(text)
+text <- package_ns$ai_text()
+config <- package_ns$installer_config(package_ns$user_text("en"))
 
 request <- function(id, method, params) {
   message <- list(jsonrpc = "2.0", method = method)
@@ -153,7 +153,8 @@ check_server <- function() {
   stopifnot(identical(hello$protocolVersion, "2024-11-05"),
             identical(hello$capabilities$tools, package_ns$empty_object()),
             identical(hello$serverInfo$name, config$name),
-            identical(hello$instructions, paste(text$instructions, text$practice_rule, text$pick_rule)),
+            identical(hello$instructions,
+                      paste(text$instructions, text$language_rule, text$practice_rule, text$pick_rule)),
             first[[3L]]$error$code == -32601L, first[[4L]]$error$code == -32601L)
   listed <- first[[2L]]$result$tools
   names(listed) <- vapply(listed, "[[", character(1L), "name")

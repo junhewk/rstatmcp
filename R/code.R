@@ -37,8 +37,7 @@ check_packages <- function(packages, text) {
 }
 
 check_summary <- function(summary, text) {
-  if (!is_json_string(summary) || nchar(summary) > 500L ||
-      !grepl(text$hangul, summary, perl = TRUE)) {
+  if (!is_json_string(summary) || nchar(summary) > 500L || !nzchar(trimws(summary, whitespace = "[\\h\\v]"))) {
     argument_error("summary", text)
   }
 }
@@ -61,7 +60,7 @@ validated_request <- function(type, arguments, dataset, text) {
        summary = arguments$summary, packages = as.list(packages))
 }
 
-check_code <- function(code, text = install_text(), require_data = TRUE) {
+check_code <- function(code, text = user_text(), require_data = TRUE) {
   if (!is_json_string(code) || nchar(code) > 30000L) {
     argument_error("code", text)
   }

@@ -19,7 +19,7 @@ register_live_session <- function(inbox, text) {
   list(inbox = inbox, token = token, marker = marker)
 }
 
-listen_once <- function(session, queue, home, text) {
+listen_once <- function(session, queue, home, text = ai_text(), user = user_text()) {
   if (!identical(read_inbox_session(session$inbox)$token, session$token)) return(FALSE)
   if (isTRUE(.live_state$busy)) return(TRUE)
   pattern <- paste0("^call-", session$token, "-[a-z0-9]+$")
@@ -50,7 +50,7 @@ listen_once <- function(session, queue, home, text) {
     } else {
       resume <- pause_listener()
       on.exit(resume())
-      call_session_tool(call$name, call[["arguments"]], queue, home, text, deadline = call$reply_by)
+      call_session_tool(call$name, call[["arguments"]], queue, home, text, deadline = call$reply_by, user = user)
     }
     if (dir.exists(exchange)) {
       answer <- file.path(exchange, "answer.json")
@@ -71,7 +71,8 @@ stop_listener <- function() {
   invisible(NULL)
 }
 
-schedule_listener <- function(session, queue, home, text) {
+schedule_listener <- function(session, queue, home) {
+  text <- ai_text()
   poll <- function() {
     if (!identical(.live_state$session$token, session$token)) return(invisible(NULL))
     keep <- tryCatch(listen_once(session, queue, home, text),
@@ -80,7 +81,7 @@ schedule_listener <- function(session, queue, home, text) {
       .live_state$cancel <- later::later(poll, delay = 0.5, loop = later::global_loop())
     } else {
       stop_listener()
-      cat(text$session_replaced, "\n", sep = "")
+      cat(user_text()$session_replaced, "\n", sep = "")
     }
     invisible(NULL)
   }
@@ -104,7 +105,7 @@ start_listener <- function(inbox, queue, home, text) {
     }, onexit = TRUE)
     .live_state$has_finalizer <- TRUE
   }
-  schedule_listener(session, queue, home, text)
+  schedule_listener(session, queue, home)
   invisible(TRUE)
 }
 

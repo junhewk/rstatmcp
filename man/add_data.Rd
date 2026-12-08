@@ -10,17 +10,29 @@ columns the AI can see and check the description and practice rows before
 saving.
 }
 \details{
-Saving starts the listener and creates a password-encrypted copy in
-the session's temporary directory. R removes the copy, the column
-description, and the request queue at the end of the session. Run
-\code{add_data()} again after restarting R.
+Saving starts the listener and allows the AI to run practice code and
+create variables in this R session. Practice files and real results go
+in \file{~/rstatmcp-results}. The session keeps a password-encrypted
+copy of the CSV, the column description, and the request queue in its
+temporary directory. Run \code{add_data()} again after restarting R.
 
-The listener generates random practice data from the column description.
-The next practice call prepares a new \code{data} object after you
-change the dataset. The password opens the encrypted copy when
+The listener generates practice data from the column description.
+The next practice call prepares a new \code{data} object using
+\code{\link{practice_data}} after you change the dataset.
+The password opens the encrypted copy when
 \code{\link{review}} needs the real data. The original CSV stays in
 its original location.
+
+Set \code{options(rstatmcp.language = "en")} or
+\code{options(rstatmcp.language = "ko")} to select the console language.
+By default, messages follow the R session's language, with English
+used for languages other than Korean.
 }
 \value{
 Invisibly returns \code{NULL}.
+}
+\examples{
+if (interactive()) {
+  add_data()
+}
 }

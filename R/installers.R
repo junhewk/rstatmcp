@@ -24,13 +24,14 @@ r_path_literal <- function(path) {
   paste0('"', paste0(escaped, collapse = ""), '"')
 }
 
-launcher_source <- function(name, package_library, jsonlite_library, locale) {
+launcher_source <- function(name, package_library, jsonlite_library, locale, text = ai_text()) {
   template <- system.file("launcher.R.in", package = name, mustWork = TRUE)
   paste0(paste(c(
     sprintf('package_name <- "%s"', name),
     paste("package_library <-", r_path_literal(package_library)),
     paste("jsonlite_library <-", r_path_literal(jsonlite_library)),
     sprintf('utf8_locale <- "%s"', locale),
+    paste("launcher_error <-", encodeString(sprintf(text$launcher_failed, name), quote = '"')),
     "",
     readLines(template)
   ), collapse = "\n"), "\n")
@@ -52,12 +53,13 @@ installer_config <- function(text) {
   }
 
   name <- package_name()
+  ai <- ai_text()
   package_library <- dirname(getNamespaceInfo(asNamespace(name), "path"))
   jsonlite_library <- dirname(getNamespaceInfo(asNamespace("jsonlite"), "path"))
   launcher <- launcher_source(name, normalize_directory(package_library),
-                              normalize_directory(jsonlite_library), locale)
+                              normalize_directory(jsonlite_library), locale, ai)
   list(name = name, author = list(name = "junhewk"), platform = platform,
-       text = text, launcher = launcher,
+       text = text, ai = ai, launcher = launcher,
        command = normalizePath(command, winslash = "/", mustWork = TRUE), env = env)
 }
 
@@ -126,7 +128,7 @@ prepare_claude <- function(config, data_dir) {
     name = config$name,
     display_name = config$name,
     version = installer_version(directory, text),
-    description = text$description,
+    description = config$ai$description,
     author = config$author,
     license = "MIT",
     server = list(type = "binary", entry_point = entry, mcp_config = list(
@@ -216,6 +218,7 @@ catalog_has_plugin <- function(catalog, name, relative, path, text) {
 }
 
 chatgpt_runner <- function(config) {
+  text <- config$ai
   rscript <- enc2utf8(config$command)
   if (config$platform == "win32") {
     filename <- "run.cmd"
@@ -225,8 +228,8 @@ chatgpt_runner <- function(config) {
     rscript <- gsub("/", "\\", rscript, fixed = TRUE, useBytes = TRUE)
     rscript <- gsub("%", "%%", rscript, fixed = TRUE, useBytes = TRUE)
     Encoding(rscript) <- "UTF-8"
-    usage <- command_usage('"path\\to\\run.cmd"')
-    script <- paste(c("@echo off", "rem Without arguments, serves MCP over stdio.",
+    usage <- command_usage('"path\\to\\run.cmd"', text)
+    script <- paste(c("@echo off", paste("rem", text$stdio_usage),
                       paste("rem", usage), "setlocal DisableDelayedExpansion", 'set "ERRORLEVEL="',
                       "chcp 65001 >nul", paste0('"', rscript, '" --vanilla "%~dp0launcher.R" %*'),
                       "exit /b %errorlevel%", ""), collapse = "\r\n")
@@ -234,8 +237,8 @@ chatgpt_runner <- function(config) {
     filename <- "run.sh"
     command <- "/bin/sh"
     args <- list(filename)
-    usage <- command_usage('sh "path/to/run.sh"')
-    script <- paste(c("# Without arguments, serves MCP over stdio.", paste("#", usage),
+    usage <- command_usage('sh "path/to/run.sh"', text)
+    script <- paste(c(paste("#", text$stdio_usage), paste("#", usage),
                       'case "$0" in', '  */*) launcher=${0%/*}/launcher.R ;;',
                       "  *) launcher=./launcher.R ;;", "esac",
                       paste0("exec ", shQuote(rscript, type = "sh"), ' --vanilla "$launcher" "$@"'), ""),
@@ -285,6 +288,7 @@ refresh_chatgpt_runner <- function(data_dir, home, text) {
 
 prepare_chatgpt <- function(config, data_dir, home) {
   text <- config$text
+  ai <- config$ai
   name <- config$name
   platform <- config$platform
   catalog_path <- file.path(home, ".agents", "plugins", "marketplace.json")
@@ -308,15 +312,15 @@ prepare_chatgpt <- function(config, data_dir, home) {
   server <- list(type = "stdio", command = runner$command, args = runner$args,
                  cwd = desktop_path(run_dir, platform), env = config$env,
                  startup_timeout_sec = 10L)
-  plugin <- list(name = name, version = version, description = text$description,
+  plugin <- list(name = name, version = version, description = ai$description,
                  author = config$author, license = "MIT",
                  mcpServers = "./.mcp.json", skills = "./skills/",
-                 interface = list(displayName = name, shortDescription = text$description,
+                 interface = list(displayName = name, shortDescription = ai$description,
                                   developerName = config$author$name, category = "Productivity",
-                                  defaultPrompt = list(text$default_prompt)))
+                                  defaultPrompt = list(ai$default_prompt)))
   skill <- paste(c("---", paste("name:", name),
-                   "description: Use the local R tools in Work.",
-                   "---", "", text$skill_instructions, "", text$command_hint,
+                   paste("description:", ai$skill_description),
+                   "---", "", ai$skill_instructions, ai$language_rule, "", ai$command_hint,
                    "", "```", runner$usage, "```", ""), collapse = "\n")
   write_json_file(file.path(folder, ".mcp.json"),
                   list(mcpServers = structure(list(server), names = name)), text)

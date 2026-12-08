@@ -1,5 +1,5 @@
 connect <- function(app = NULL) {
-  text <- install_text()
+  text <- user_text()
   apps <- c("Claude", "ChatGPT")
   if (is.null(app)) {
     if (!interactive()) {
@@ -13,6 +13,10 @@ connect <- function(app = NULL) {
   }
   if (!is_json_string(app) || !(app %in% apps)) {
     stop(text$invalid_app, call. = FALSE)
+  }
+  if (app == "ChatGPT") {
+    if (!interactive()) stop(simpleError(text$chatgpt_interactive))
+    if (!confirm_review(text$chatgpt_write_confirm, text)) return(invisible(NULL))
   }
 
   config <- installer_config(text)

@@ -23,6 +23,7 @@ sandbox_profile <- function(r, libraries, home, output, work) {
 
 runner_workspace <- function(platform, text) {
   roots <- normalize_directory(tempdir())
+  # The child uses this workspace as TMPDIR, which cannot contain spaces.
   if (platform == "win32") {
     if (grepl("[[:space:]]", roots)) {
       short_name <- get("shortPathName", envir = asNamespace("utils"))
@@ -34,9 +35,7 @@ runner_workspace <- function(platform, text) {
   for (root in unique(roots)) {
     if (!is.na(root) && nzchar(root) && !grepl("[[:space:]]", root)) {
       directory <- tempfile("rstatmcp-run-", tmpdir = root)
-      if (dir.create(directory, showWarnings = FALSE, mode = "0700")) {
-        return(directory)
-      }
+      if (dir.create(directory, showWarnings = FALSE, mode = "0700")) return(directory)
     }
   }
   stop(simpleError(text$runner_temp))
@@ -63,13 +62,17 @@ runner_environment <- function(output, work, platform) {
   env
 }
 
-worker_command <- function(work, output, platform, home, text, practice) {
-  assets <- system.file(c("runner.R", "ko.json"), package = package_name(), mustWork = TRUE)
-  if (length(assets) != 2L || !all(file.copy(assets, work))) {
+worker_command <- function(work, output, platform, home, text, practice, korean_font) {
+  asset <- system.file("runner.R", package = package_name(), mustWork = TRUE)
+  if (!file.copy(asset, work)) {
     stop(simpleError(text$runner_start_failed))
   }
   script <- file.path(work, "runner.R")
-  env <- runner_environment(output, work, platform)
+  settings <- c(text[if (practice) "practice_run_header" else "real_run_header"],
+                list(korean_font = korean_font))
+  write_json_file(file.path(work, "settings.json"), settings, text)
+  language <- if (identical(attr(text, "language"), "ko")) "ko" else "en"
+  env <- c(runner_environment(output, work, platform), LANGUAGE = language)
   mode <- if (practice) "practice" else "real"
   if (platform == "win32") {
     batch_escape <- function(value) gsub("%", "%%", enc2utf8(value), fixed = TRUE)
@@ -109,7 +112,8 @@ worker_command <- function(work, output, platform, home, text, practice) {
 
 run_worker <- function(code, data, output, text, platform = desktop_platform(text),
                        home = os_home(list(platform = platform, text = text)),
-                       practice = FALSE, allow_unsandboxed = FALSE, timeout = 45L) {
+                       practice = FALSE, allow_unsandboxed = FALSE, timeout = 45L,
+                       language = attr(text, "language")) {
   if (platform != "darwin" && !allow_unsandboxed) {
     stop(simpleError(text$sandbox_unavailable))
   }
@@ -118,7 +122,8 @@ run_worker <- function(code, data, output, text, platform = desktop_platform(tex
   on.exit(unlink(work, recursive = TRUE, expand = FALSE))
   on.exit(unlink(file.path(output, ".cache"), recursive = TRUE, expand = FALSE), add = TRUE)
   writeBin(charToRaw(enc2utf8(code)), file.path(work, "code.R"))
-  command <- worker_command(work, output, platform, home, text, practice)
+  korean_font <- needs_korean_font(code, data, language, platform)
+  command <- worker_command(work, output, platform, home, text, practice, korean_font)
   if (platform == "win32") {
     previous <- setwd(work)
     on.exit(setwd(previous), add = TRUE, after = FALSE)
@@ -131,7 +136,8 @@ run_worker <- function(code, data, output, text, platform = desktop_platform(tex
     status <- suppressWarnings(system2(command$command, command$args, stdin = input,
                                        stdout = log, stderr = log, timeout = timeout))
     if (status == 124L) {
-      return(list(ok = FALSE, expression = 0L, message = text$runner_timeout))
+      return(list(ok = FALSE, expression = 0L, message = text$runner_timeout,
+                  message_key = "runner_timeout"))
     }
   } else {
     tryCatch(suppressWarnings({
@@ -152,7 +158,10 @@ run_worker <- function(code, data, output, text, platform = desktop_platform(tex
     expression <- 0L
   }
   message <- status[["message"]]
-  if (!is_json_string(message)) message <- text$runner_start_failed
+  if (!is_json_string(message)) {
+    return(list(ok = FALSE, expression = as.integer(expression), message = text$runner_start_failed,
+                message_key = "runner_start_failed"))
+  }
   list(ok = FALSE, expression = as.integer(expression), message = message)
 }
 
@@ -186,19 +195,21 @@ read_worker_output <- function(directory, text) {
   on.exit(close(input))
   bytes <- readBin(input, "raw", n = 80001L)
   output <- iconv(rawToChar(bytes[bytes != as.raw(0L)]), from = "UTF-8", to = "UTF-8", sub = "?")
+  output <- gsub("\r\n", "\n", output, fixed = TRUE)
   if (length(bytes) > 80000L || nchar(output) > 20000L) {
     paste0(substr(output, 1L, 20000L), "\n", text$output_truncated)
   } else output
 }
 
 run_practice <- function(code, columns, text, platform = desktop_platform(text),
-                         home = os_home(list(platform = platform, text = text)), timeout = 45L) {
+                         home = os_home(list(platform = platform, text = text)), timeout = 45L,
+                         language = session_language()) {
   output <- tempfile("rstatmcp-practice-")
   ensure_directory(output, text)
   output <- normalize_directory(output)
   on.exit(unlink(output, recursive = TRUE, expand = FALSE))
-  result <- run_worker(code, practice_data(columns), output, text, platform, home,
-                       practice = TRUE, allow_unsandboxed = TRUE, timeout = timeout)
+  result <- run_worker(code, make_practice_data(columns), output, text, platform, home,
+                       practice = TRUE, allow_unsandboxed = TRUE, timeout = timeout, language = language)
   if (!result$ok) result$output <- read_worker_output(output, text)
   result
 }

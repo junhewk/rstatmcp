@@ -56,9 +56,26 @@ read_json_file <- function(path) {
   jsonlite::parse_json(read_json_text(path), simplifyVector = FALSE)
 }
 
-install_text <- function() {
-  read_json_file(system.file("ko.json", package = package_name(), mustWork = TRUE))
+session_language <- function(option = getOption("rstatmcp.language"),
+                             languages = Sys.getenv(c("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG")),
+                             ctype = if (.Platform$OS.type == "windows") Sys.getlocale("LC_CTYPE") else "") {
+  if (is_json_string(option) && option %in% c("en", "ko")) return(unname(option))
+  candidates <- trimws(unlist(strsplit(c(languages, ctype), ":", fixed = TRUE), use.names = FALSE))
+  candidates <- candidates[nzchar(candidates)]
+  if (length(candidates) && grepl("^(ko|korean)([_.@-]|$)", candidates[[1L]], ignore.case = TRUE)) {
+    "ko"
+  } else "en"
 }
+
+package_text <- function(name) {
+  read_json_file(system.file(paste0(name, ".json"), package = package_name(), mustWork = TRUE))
+}
+
+user_text <- function(language = session_language()) {
+  structure(package_text(language), language = language)
+}
+
+ai_text <- function() package_text("ai")
 
 wire_json <- function(reply) {
   id <- reply$id

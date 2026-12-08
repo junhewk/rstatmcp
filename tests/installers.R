@@ -3,7 +3,8 @@ Sys.unsetenv("R_TESTS")
 
 library(rstatmcp)
 package_ns <- asNamespace("rstatmcp")
-text <- package_ns$install_text()
+text <- package_ns$user_text("en")
+ai <- package_ns$ai_text()
 current_config <- package_ns$installer_config(text)
 config <- current_config
 name <- config$name
@@ -35,8 +36,47 @@ expect_error <- function(expr, expected, prefix = FALSE) {
   }
 }
 
-expect_error(connect(), text$app_required)
-expect_error(connect("other"), text$invalid_app)
+actual_text <- package_ns$user_text()
+noninteractive_connect <- connect
+environment(noninteractive_connect) <- list2env(list(interactive = function() FALSE), parent = package_ns)
+expect_error(noninteractive_connect(), actual_text$app_required)
+expect_error(noninteractive_connect("other"), actual_text$invalid_app)
+expect_error(noninteractive_connect("ChatGPT"), actual_text$chatgpt_interactive)
+
+local({
+  calls <- character()
+  approved <- FALSE
+  ask <- connect
+  environment(ask) <- list2env(list(
+    interactive = function() TRUE,
+    confirm_review = function(prompt, text) {
+      stopifnot(identical(prompt, actual_text$chatgpt_write_confirm),
+                grepl("~/.agents/plugins/marketplace.json", prompt, fixed = TRUE))
+      calls <<- c(calls, "confirm")
+      approved
+    },
+    installer_config = function(...) {
+      calls <<- c(calls, "config")
+      current_config
+    },
+    os_home = function(config) root,
+    prepare_chatgpt = function(config, data_dir, home) {
+      calls <<- c(calls, "prepare")
+      stopifnot(identical(home, root))
+      "codex://test"
+    },
+    open_installer = function(app, target, platform) {
+      calls <<- c(calls, "open")
+      TRUE
+    }
+  ), parent = package_ns)
+  stopifnot(is.null(ask("ChatGPT")), identical(calls, "confirm"))
+  approved <- TRUE
+  calls <- character()
+  steps <- utils::capture.output(link <- ask("ChatGPT"))
+  stopifnot(identical(link, "codex://test"), length(steps) == 3L,
+            identical(calls, c("confirm", "config", "prepare", "open")))
+})
 
 # Stored ZIP entries preserve arbitrary bytes, including under a UTF-8 name when supported.
 crc <- package_ns$crc32_bytes(charToRaw("123456789"))
@@ -59,6 +99,7 @@ utils::unzip(bundle, exdir = bundle_dir, unzip = "internal")
 manifest_path <- file.path(bundle_dir, "manifest.json")
 manifest <- package_ns$read_json_file(manifest_path)
 stopifnot(identical(manifest$manifest_version, "0.3"), identical(manifest$name, name),
+          identical(manifest$description, ai$description),
           identical(manifest$compatibility$platforms, list(config$platform)),
           identical(manifest$server$type, "binary"),
           identical(manifest$server$entry_point, "server/launcher.R"),
@@ -77,7 +118,9 @@ home <- file.path(root, "home")
 stopifnot(dir.create(home))
 catalog_path <- file.path(home, ".agents", "plugins", "marketplace.json")
 data_dir <- file.path(home, "R data 'local'", name)
-link <- package_ns$prepare_chatgpt(config, data_dir, home)
+korean_config <- config
+korean_config$text <- package_ns$user_text("ko")
+link <- package_ns$prepare_chatgpt(korean_config, data_dir, home)
 catalog <- package_ns$read_json_file(catalog_path)
 if (!windows) {
   stopifnot(file.mode(catalog_path) == as.octmode("0600"))
@@ -107,16 +150,16 @@ launcher_before <- read_bytes(launcher_path)
 command <- if (windows) "cmd.exe" else "/bin/sh"
 args <- if (windows) list("/d", "/c", script) else list(script)
 stopifnot(identical(plugin$mcpServers, "./.mcp.json"), identical(plugin$skills, "./skills/"),
-          identical(plugin$interface, list(displayName = name, shortDescription = text$description,
+          identical(plugin$interface, list(displayName = name, shortDescription = ai$description,
                                           developerName = config$author$name, category = "Productivity",
-                                          defaultPrompt = list(text$default_prompt))),
+                                          defaultPrompt = list(ai$default_prompt))),
           identical(mcp$type, "stdio"), identical(mcp$command, command), identical(mcp$args, args),
           identical(mcp$cwd, normalizePath(run_dir, winslash = winslash, mustWork = TRUE)),
           identical(mcp$env, config$env), mcp$startup_timeout_sec == 10L,
           identical(launcher_before, charToRaw(config$launcher)),
           !file.exists(file.path(plugin_dir, "launcher.R")),
-          text$skill_instructions %in% readLines(file.path(plugin_dir, "skills", name, "SKILL.md"),
-                                                encoding = "UTF-8"))
+          all(c(ai$skill_instructions, ai$language_rule) %in%
+              readLines(file.path(plugin_dir, "skills", name, "SKILL.md"), encoding = "UTF-8")))
 
 manifest_before <- read_bytes(plugin_manifest)
 package_ns$refresh_chatgpt_runner(data_dir, home, text)

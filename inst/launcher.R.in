@@ -16,7 +16,7 @@ load_server <- function() {
 
 server <- tryCatch(load_server(), error = function(error) NULL)
 if (is.null(server)) {
-  writeLines(paste("Could not load", package_name, "or jsonlite. Run connect() again in R."), stderr())
+  writeLines(launcher_error, stderr())
   quit(save = "no", status = 1L, runLast = FALSE)
 }
 arguments <- commandArgs(trailingOnly = TRUE)

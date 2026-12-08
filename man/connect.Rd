@@ -17,6 +17,10 @@ session, run \code{library(rstatmcp)} and save a dataset with
 check the connection to that session.
 }
 \details{
+For ChatGPT, confirm the prompt in an interactive R session before
+\code{connect()} creates the installer files and updates
+\file{~/.agents/plugins/marketplace.json}.
+
 The installed server starts the R version used to call \code{connect()}
 and relays requests to the newest listening session. Practice code,
 output, and plots appear in that session. Keep real data out of the
@@ -40,4 +44,9 @@ prints tool replies and saves practice PNGs there as
 \value{
 Invisibly, the path to the Claude bundle or the ChatGPT installation link.
 Canceling the menu returns \code{NULL} invisibly.
+}
+\examples{
+if (interactive()) {
+  connect()
+}
 }

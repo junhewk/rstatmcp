@@ -1,6 +1,7 @@
 library(rstatmcp)
 package_ns <- asNamespace("rstatmcp")
-text <- package_ns$install_text()
+text <- package_ns$user_text("en")
+ai <- package_ns$ai_text()
 
 check_vault <- function() {
   original_locale <- Sys.getlocale("LC_CTYPE")
@@ -32,6 +33,11 @@ check_vault <- function() {
   vault <- package_ns$vault_path(queue)
   metadata <- file.path(queue, "dataset.json")
   dataset <- package_ns$read_dataset(queue, text)
+  switched <- package_ns$dataset_text(dataset, package_ns$user_text("ko"))
+  stopifnot(identical(switched$column_prefix, text$column_prefix),
+            identical(switched$other_category, text$other_category))
+  legacy <- package_ns$dataset_text(list(columns = dataset$columns), text)
+  stopifnot(identical(legacy$column_prefix, package_ns$user_text("ko")$column_prefix))
   cipher <- package_ns$read_file_bytes(vault)
   snapshot <- package_ns$read_file_bytes(metadata)
   original_file <- package_ns$vault_parts(cipher, dataset$id, text)
@@ -114,7 +120,7 @@ check_vault <- function() {
     )))
     stopifnot(attempts == 3L, identical(result$state, "later"),
               !file.exists(package_ns$result_path(queue, id)),
-              identical(package_ns$request_status(queue, id, text), sprintf(text$request_waiting, id)),
+              identical(package_ns$request_status(queue, id, ai), sprintf(ai$request_waiting, id)),
               !exists(".data_session", envir = package_ns, inherits = FALSE))
   }
   save(choose_file = input, ask = ask, select = select)

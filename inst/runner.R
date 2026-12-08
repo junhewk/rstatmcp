@@ -2,12 +2,12 @@ local({
   args <- commandArgs(trailingOnly = TRUE)
   work <- args[[1L]]
   practice <- identical(args[[2L]], "practice")
-  text <- jsonlite::read_json(file.path(work, "ko.json"))
+  text <- jsonlite::read_json(file.path(work, "settings.json"))
   count <- function(value) format(value, big.mark = ",", trim = TRUE, scientific = FALSE, decimal.mark = ".")
   default_device <- function(filename = "plot%02d.png", width = 1600L, height = 1200L, res = 200L, ...) {
     grDevices::png(filename, width, height, res = res, ...)
   }
-  if (identical(Sys.info()[["sysname"]], "Darwin")) {
+  if (isTRUE(text$korean_font)) {
     # Quartz ignores the device font and draws Korean text as boxes; cairo uses it.
     grDevices::X11.options(family = "AppleGothic")
     cairo <- tryCatch({
@@ -36,13 +36,13 @@ local({
     header <- if (practice) sprintf(text$practice_run_header, count(nrow(data))) else
       sprintf(text$real_run_header, count(nrow(data)), count(ncol(data)))
     cat(header, "\n", sep = "")
-    assign("data", data, envir = globalenv())
+    workspace <- list2env(list(data = data), parent = globalenv())
 
     code <- file.path(work, "code.R")
     expressions <- parse(text = readLines(code, encoding = "UTF-8", warn = FALSE),
                          keep.source = FALSE, encoding = "UTF-8")
     for (index in seq_along(expressions)) {
-      value <- withVisible(eval(expressions[[index]], envir = globalenv()))
+      value <- withVisible(eval(expressions[[index]], envir = workspace))
       if (value$visible) {
         print(value$value)
       }

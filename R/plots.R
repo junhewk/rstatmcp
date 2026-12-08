@@ -1,4 +1,16 @@
-copy_plot_png <- function(plot, path, darwin) {
+contains_hangul <- function(value) {
+  if (is.factor(value)) value <- levels(value)
+  if (is.list(value)) {
+    return(contains_hangul(names(value)) || any(vapply(value, contains_hangul, logical(1L))))
+  }
+  is.character(value) && any(grepl("\\p{Hangul}", enc2utf8(value), perl = TRUE))
+}
+
+needs_korean_font <- function(code, data, language = session_language(), platform = Sys.info()[["sysname"]]) {
+  tolower(platform) == "darwin" && (identical(language, "ko") || contains_hangul(code) || contains_hangul(data))
+}
+
+copy_plot_png <- function(plot, path, darwin, korean_font) {
   device <- grDevices::dev.cur()
   size <- grDevices::dev.size("in")
   if (!all(is.finite(size) & size > 0)) return(FALSE)
@@ -7,7 +19,8 @@ copy_plot_png <- function(plot, path, darwin) {
   args <- list(filename = path, width = size[[1L]], height = size[[2L]], units = "in", res = res)
   cairo <- darwin && isTRUE(capabilities("cairo"))
   opened <- cairo && tryCatch({
-    suppressWarnings(do.call(grDevices::png, c(args, list(type = "cairo", family = "AppleGothic"))))
+    cairo_args <- c(args, list(type = "cairo"), if (korean_font) list(family = "AppleGothic"))
+    suppressWarnings(do.call(grDevices::png, cairo_args))
     grDevices::dev.cur() != device
   }, error = function(error) FALSE)
   if (!opened) do.call(grDevices::png, c(args, if (darwin) list(type = "quartz")))
@@ -34,17 +47,16 @@ plot_drawing <- function(plot) {
   Filter(draws, display)
 }
 
-with_practice_plots <- function(directory, text, expr) {
+with_practice_plots <- function(directory, text, korean_font, expr) {
   darwin <- identical(Sys.info()[["sysname"]], "Darwin")
   original <- grDevices::dev.cur()
   devices <- grDevices::dev.list()
   normal <- integer()
   parameters <- baseline <- list()
-  hooks <- get(".userHooksEnv", envir = baseenv(), inherits = FALSE)
-  previous_hooks <- as.list(hooks, all.names = TRUE)
+  hooks <- c("before.plot.new", "plot.new", "before.grid.newpage", "grid.newpage")
+  previous_hooks <- lapply(hooks, getHook)
   on.exit(suspendInterrupts({
-    rm(list = setdiff(ls(hooks, all.names = TRUE), names(previous_hooks)), envir = hooks)
-    list2env(previous_hooks, envir = hooks)
+    for (index in seq_along(hooks)) setHook(hooks[[index]], previous_hooks[[index]], action = "replace")
     for (id in setdiff(grDevices::dev.list(), c(devices, normal))) {
       try(suppressWarnings(grDevices::dev.off(id)), silent = TRUE)
     }
@@ -98,13 +110,13 @@ with_practice_plots <- function(directory, text, expr) {
     }
     copying <<- TRUE
     on.exit(copying <<- FALSE)
-    saved <- tryCatch(copy_plot_png(plot, path, darwin), error = function(error) FALSE)
+    saved <- tryCatch(copy_plot_png(plot, path, darwin, korean_font), error = function(error) FALSE)
     if (saved && file.exists(path)) {
       number <<- next_number
       plots <<- c(plots, name)
     } else {
       unlink(path, expand = FALSE)
-      cat(text$plot_copy_failed, "\n", sep = "")
+      write_practice_line(text$plot_copy_failed)
     }
     invisible(NULL)
   }
@@ -125,11 +137,11 @@ with_practice_plots <- function(directory, text, expr) {
   }, action = "prepend")
   setHook("plot.new", function() {
     if (new_base_page) start_page()
-    if (!copying && darwin && !nzchar(graphics::par("family"))) graphics::par(family = "AppleGothic")
+    if (!copying && korean_font && !nzchar(graphics::par("family"))) graphics::par(family = "AppleGothic")
   }, action = "prepend")
   setHook("before.grid.newpage", save_page, action = "prepend")
   setHook("grid.newpage", start_page, action = "prepend")
-  if (darwin && isTRUE(capabilities("cairo"))) options(bitmapType = "cairo")
+  if (korean_font && isTRUE(capabilities("cairo"))) options(bitmapType = "cairo")
 
   result <- force(expr)
   for (id in grDevices::dev.list()) {
