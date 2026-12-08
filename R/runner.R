@@ -79,7 +79,7 @@ worker_command <- function(work, output, platform, home, text, practice, korean_
     r <- file.path(R.home("bin"), "Rscript.exe")
     paths <- batch_escape(desktop_path(c(r, script, work, output), platform))
     commands <- c("@echo off", "setlocal DisableDelayedExpansion", 'set "ERRORLEVEL="',
-                  "chcp 65001 >nul",
+                  "chcp 65001 <nul >nul",
                   paste0('set "', names(env), "=", batch_escape(env), '"'),
                   paste0('cd /d "', paths[[4L]], '" || exit /b 1'),
                   sprintf('"%s" --vanilla "%s" "%s" %s', paths[[1L]], paths[[2L]], paths[[3L]], mode),

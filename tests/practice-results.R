@@ -159,10 +159,13 @@ check_practice <- function() {
             !length(list.files(first, pattern = "\\.png$")))
   if (utf8) stopifnot(grepl(tail(failed$console, 1L), failed$text, fixed = TRUE))
 
-  second <- run("stopifnot(rstatmcp_live_kept == 417L, nrow(data) == 200L); data$kept <- TRUE; nrow(data)")
+  second_code <- paste("stopifnot(rstatmcp_live_kept == 417L, nrow(data) == 200L)",
+                       "data$kept <- TRUE", "nrow(data)", sep = "\n")
+  second <- run(gsub("\n", "\r\n", second_code, fixed = TRUE))
   third <- run("stopifnot(all(data$kept), rstatmcp_live_kept == 417L)")
   stopifnot(!isTRUE(second$result$isError), grepl("[1] 200", second$text, fixed = TRUE),
             !grepl(bootstrap, second$text, fixed = TRUE),
+            identical(package_ns$read_json_text(file.path(folders, "02_Analysis", "practice.R")), second_code),
             !isTRUE(third$result$isError))
 
   replacement <- list(id = "replacement", columns = list(other = columns$score))

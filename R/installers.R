@@ -217,13 +217,13 @@ catalog_has_plugin <- function(catalog, name, relative, path, text) {
   length(matches) > 0L
 }
 
-chatgpt_runner <- function(config) {
+chatgpt_runner <- function(config, run_dir) {
   text <- config$ai
   rscript <- enc2utf8(config$command)
   if (config$platform == "win32") {
     filename <- "run.cmd"
     command <- "cmd.exe"
-    args <- list("/d", "/c", filename)
+    args <- list("/d", "/c", desktop_path(file.path(run_dir, filename), config$platform))
     # Replace ASCII bytes without translating the UTF-8 path to the current locale.
     rscript <- gsub("/", "\\", rscript, fixed = TRUE, useBytes = TRUE)
     rscript <- gsub("%", "%%", rscript, fixed = TRUE, useBytes = TRUE)
@@ -237,12 +237,13 @@ chatgpt_runner <- function(config) {
     }
     script <- paste(c("@echo off", paste("rem", text$stdio_usage),
                       paste("rem", usage), "setlocal DisableDelayedExpansion", 'set "ERRORLEVEL="',
-                      "chcp 65001 >nul", paste0('set "', cleared, '="'), inbox, paste0('"', rscript, '" --vanilla "%~dp0launcher.R" %*'),
+                      "chcp 65001 <nul >nul", paste0('set "', cleared, '="'), inbox,
+                      paste0('"', rscript, '" --vanilla "%~dp0launcher.R" %*'),
                       "exit /b %errorlevel%", ""), collapse = "\r\n")
   } else {
     filename <- "run.sh"
     command <- "/bin/sh"
-    args <- list(filename)
+    args <- list(file.path(run_dir, filename))
     usage <- command_usage('sh "path/to/run.sh"', text)
     script <- paste(c(paste("#", text$stdio_usage), paste("#", usage),
                       'case "$0" in', '  */*) launcher=${0%/*}/launcher.R ;;',
@@ -274,7 +275,7 @@ chatgpt_paths <- function(data_dir, home, name, platform, text) {
 }
 
 write_chatgpt_runner <- function(config, run_dir) {
-  runner <- chatgpt_runner(config)
+  runner <- chatgpt_runner(config, run_dir)
   files <- list("launcher.R" = charToRaw(config$launcher))
   files[[runner$filename]] <- runner$bytes
   for (name in names(files)) {
@@ -305,7 +306,7 @@ prepare_chatgpt <- function(config, data_dir, home) {
   relative <- paths$relative
   catalog_has_plugin(catalog, name, relative, catalog_path, text)
 
-  # The cached plugin points to this working directory across R upgrades.
+  # The cached plugin points to the runner here across R upgrades.
   ensure_directory(run_dir, text)
   run_dir <- normalize_directory(run_dir)
   runner <- write_chatgpt_runner(config, run_dir)
@@ -316,8 +317,7 @@ prepare_chatgpt <- function(config, data_dir, home) {
   ensure_directory(skill_dir, text)
   version <- installer_version(run_dir, text)
   server <- list(type = "stdio", command = runner$command, args = runner$args,
-                 cwd = desktop_path(run_dir, platform), env = config$env,
-                 startup_timeout_sec = 10L)
+                 env = config$env, startup_timeout_sec = 10L)
   plugin <- list(name = name, version = version, description = ai$description,
                  author = config$author, license = "MIT",
                  mcpServers = "./.mcp.json", skills = "./skills/",

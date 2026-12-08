@@ -148,13 +148,16 @@ launcher_path <- file.path(run_dir, "launcher.R")
 script_before <- read_bytes(script_path)
 launcher_before <- read_bytes(launcher_path)
 command <- if (windows) "cmd.exe" else "/bin/sh"
-args <- if (windows) list("/d", "/c", script) else list(script)
+runner_args <- function(path) {
+  path <- normalizePath(path, winslash = winslash, mustWork = TRUE)
+  if (windows) list("/d", "/c", path) else list(path)
+}
 stopifnot(identical(plugin$mcpServers, "./.mcp.json"), identical(plugin$skills, "./skills/"),
           identical(plugin$interface, list(displayName = name, shortDescription = ai$description,
                                           developerName = config$author$name, category = "Productivity",
                                           defaultPrompt = list(ai$default_prompt))),
-          identical(mcp$type, "stdio"), identical(mcp$command, command), identical(mcp$args, args),
-          identical(mcp$cwd, normalizePath(run_dir, winslash = winslash, mustWork = TRUE)),
+          identical(mcp$type, "stdio"), identical(mcp$command, command),
+          identical(mcp$args, runner_args(script_path)), !("cwd" %in% names(mcp)),
           identical(mcp$env, config$env), mcp$startup_timeout_sec == 10L,
           identical(launcher_before, charToRaw(config$launcher)),
           !file.exists(file.path(plugin_dir, "launcher.R")),
@@ -164,9 +167,9 @@ stopifnot(identical(plugin$mcpServers, "./.mcp.json"), identical(plugin$skills, 
 manifest_before <- read_bytes(plugin_manifest)
 package_ns$refresh_chatgpt_runner(data_dir, home, text)
 stopifnot(identical(read_bytes(launcher_path), charToRaw(current_config$launcher)),
-          identical(read_bytes(script_path), package_ns$chatgpt_runner(current_config)$bytes),
+          identical(read_bytes(script_path), package_ns$chatgpt_runner(current_config, run_dir)$bytes),
           identical(read_bytes(mcp_path), mcp_bytes), identical(read_bytes(plugin_manifest), manifest_before))
-usage <- package_ns$chatgpt_runner(current_config)$usage
+usage <- package_ns$chatgpt_runner(current_config, run_dir)$usage
 stopifnot(all(usage %in% readLines(file.path(plugin_dir, "skills", name, "SKILL.md"), encoding = "UTF-8")),
           all(paste(if (windows) "rem" else "#", usage) %in% readLines(script_path, encoding = "UTF-8")))
 stamp <- Sys.time() - 600
@@ -192,7 +195,7 @@ check_chatgpt_launcher <- function(mcp, root, name) {
                     '"params":{"protocolVersion":"2024-11-05","capabilities":{},',
                     '"clientInfo":{"name":"installer-test","version":"1.0.0"}}}', "\n")
   writeBin(charToRaw(request), input)
-  previous <- setwd(mcp$cwd)
+  previous <- setwd(root)
   on.exit(setwd(previous))
   args <- vapply(mcp$args, shQuote, character(1L), type = "sh")
   env <- paste0(names(mcp$env), "=", vapply(mcp$env, shQuote, character(1L), type = "sh"))
@@ -226,13 +229,24 @@ batch_path <- file.path(windows_data, "chatgpt", "run", "run.cmd")
 batch_expected <- paste(c(
   "@echo off", "rem Without arguments, serves MCP over stdio.",
   paste("rem", package_ns$command_usage('"path\\to\\run.cmd"')),
-  "setlocal DisableDelayedExpansion", 'set "ERRORLEVEL="', "chcp 65001 >nul",
+  "setlocal DisableDelayedExpansion", 'set "ERRORLEVEL="', "chcp 65001 <nul >nul",
   paste0('set "', c("LC_ALL", "LC_COLLATE", "LC_CTYPE", "LC_MONETARY", "LC_NUMERIC", "LC_TIME", "LANG"), '="'),
   paste0('set "RSTATMCP_INBOX=', package_ns$request_inbox(text, "win32"), '"'),
   '"C:\\Program Files\\R \ud55c\uae00 (50%% & !)\\bin\\Rscript.exe" --vanilla "%~dp0launcher.R" %*',
   "exit /b %errorlevel%", ""
 ), collapse = "\r\n")
 stopifnot(identical(read_bytes(batch_path), charToRaw(enc2utf8(batch_expected))))
+windows_mcp <- package_ns$read_json_file(file.path(windows_data, "chatgpt", name, ".mcp.json"))$mcpServers[[name]]
+absolute_batch <- chartr("/", "\\", normalizePath(batch_path, winslash = "/", mustWork = TRUE))
+stopifnot(identical(windows_mcp$command, "cmd.exe"),
+          identical(windows_mcp$args, list("/d", "/c", absolute_batch)), !("cwd" %in% names(windows_mcp)))
+
+worker_dir <- file.path(windows_home, "worker")
+stopifnot(dir.create(worker_dir))
+invisible(package_ns$worker_command(worker_dir, windows_home, "win32", windows_home, text,
+                                    practice = FALSE, korean_font = FALSE))
+worker_batch <- package_ns$read_json_text(file.path(worker_dir, "run.cmd"))
+stopifnot("chcp 65001 <nul >nul" %in% strsplit(worker_batch, "\r\n", fixed = TRUE)[[1L]])
 
 # A similarly prefixed directory outside home uses the fallback. Preserve unknown catalog values.
 shared_home <- file.path(root, "shared")
@@ -263,15 +277,16 @@ stopifnot(!dir.exists(outside), identical(updated$name, existing$name),
           identical(updated$settings, existing$settings), length(updated$plugins) == 2L,
           identical(updated$plugins[[1L]], existing$plugins[[1L]]),
           identical(updated$plugins[[2L]]$source$path, fallback),
-          identical(fallback_mcp$cwd, normalizePath(fallback_run_dir, winslash = winslash, mustWork = TRUE)),
           file.exists(file.path(fallback_run_dir, script), file.path(fallback_run_dir, "launcher.R")),
+          identical(fallback_mcp$args, runner_args(file.path(fallback_run_dir, script))),
+          !("cwd" %in% names(fallback_mcp)),
           file.exists(file.path(shared_home, fallback, ".codex-plugin", "plugin.json")))
 updated_bytes <- read_bytes(shared_path)
 stopifnot(grepl(large_points, rawToChar(updated_bytes), fixed = TRUE, useBytes = TRUE))
 package_ns$refresh_chatgpt_runner(outside, shared_home, text)
 stopifnot(!dir.exists(outside), identical(read_bytes(shared_path), updated_bytes),
           identical(read_bytes(file.path(fallback_run_dir, script)),
-                    package_ns$chatgpt_runner(current_config)$bytes))
+                    package_ns$chatgpt_runner(current_config, fallback_run_dir)$bytes))
 package_ns$prepare_chatgpt(config, outside, shared_home)
 stopifnot(identical(read_bytes(shared_path), updated_bytes))
 

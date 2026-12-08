@@ -81,6 +81,10 @@ request_run <- function(arguments, dataset, queue, home, text, user, deadline) {
 call_session_tool <- function(name, arguments, queue, home, text = ai_text(), deadline = Inf, user = user_text()) {
   tryCatch({
     if (is.null(arguments)) arguments <- empty_object()
+    if (name %in% c("try_code", "request_run") && is_json_object(arguments) &&
+        is_json_string(arguments[["code"]])) {
+      arguments[["code"]] <- gsub("\r\n", "\n", arguments[["code"]], fixed = TRUE)
+    }
     if (name %in% c("describe_data", "try_code", "request_run")) {
       dataset <- read_dataset(queue, text)
       if (is.null(dataset) && name != "describe_data") return(tool_content(text$connected))

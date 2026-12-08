@@ -187,12 +187,14 @@ stopifnot(identical(tail(names(quoted_frame), 1L), quoted_name),
           identical(levels(quoted_frame[[quoted_name]]), unlist(quoted_levels)))
 
 summary <- strrep("a", 500L)
-arguments <- list(code = "ggplot2::ggplot(data); mean(data$glucose, na.rm = TRUE)",
+analysis_code <- "ggplot2::ggplot(data)\nmean(data$glucose, na.rm = TRUE)"
+arguments <- list(code = sub("\n", "\r\n", analysis_code, fixed = TRUE),
                   summary = summary, packages = list("survival"))
 queued <- call_tool("request_run", arguments)
 first_request <- package_ns$read_queue_request(queue, 1L, text)
+arguments$code <- analysis_code
 stopifnot(identical(message_text(queued), sprintf(ai$request_queued, 1L)),
-          identical(first_request$summary, summary), identical(first_request$code, arguments$code),
+          identical(first_request$summary, summary), identical(first_request$code, analysis_code),
           identical(first_request$packages, list("survival", "ggplot2")),
           identical(call_tool("request_run", arguments), queued),
           identical(message_text(call_tool("get_status", list(id = 1L))), sprintf(ai$request_waiting, 1L)))

@@ -1,3 +1,9 @@
+# rstatmcp 0.3.3
+
+- The ChatGPT plugin registers its MCP server with an absolute runner path and no working-directory setting so Work can discover the tools.
+- On Windows, switching to UTF-8 leaves standard input available to the MCP server and the analysis worker.
+- `try_code` and `request_run` accept R code with Windows CRLF line endings.
+
 # rstatmcp 0.3.2
 
 - On Windows, requests from 'ChatGPT Work' now reach 'RStudio' although 'ChatGPT' gives its commands a separate temporary folder, and Korean text in those requests is kept.
