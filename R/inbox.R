@@ -8,6 +8,25 @@ request_inbox <- function(text, platform = desktop_platform(text)) {
   file.path(normalize_directory(root), "rstatmcp-inbox")
 }
 
+# ChatGPT for Windows gives its commands a temporary folder of their own. They can read the
+# exchange folder of the open R session, which run.cmd names, but leave calls in their own.
+session_inbox <- function(text, path = Sys.getenv("RSTATMCP_INBOX")) {
+  if (nzchar(path)) chartr("\\", "/", path) else request_inbox(text)
+}
+
+call_inbox <- function(inbox, text, own = request_inbox(text)) {
+  if (!is.null(own) && grepl("/packages/openai[.]codex_[^/]+/ac/", tolower(own))) {
+    inbox_directory(own, text, create = TRUE)
+  } else inbox
+}
+
+sandbox_inboxes <- function(root = if (.Platform$OS.type == "windows") Sys.getenv("LOCALAPPDATA") else "") {
+  if (!nzchar(root)) return(character())
+  containers <- file.path(chartr("\\", "/", root), "Packages", "OpenAI.Codex_*", "AC")
+  found <- chartr("\\", "/", Sys.glob(file.path(containers, c("Temp", "*/Temp"), "rstatmcp-inbox")))
+  found[!inbox_link(found)]
+}
+
 inbox_link <- function(paths) {
   if (.Platform$OS.type == "windows") {
     # Sys.readlink() does not report Windows links or junctions.
@@ -97,7 +116,8 @@ session_process_alive <- function(pid) {
   !is.na(tools::psnice(as.integer(pid)))
 }
 
-relay_call <- function(name, arguments, inbox, text, wait = 45, total = 54, sleep = Sys.sleep) {
+relay_call <- function(name, arguments, inbox, text, wait = 45, total = 54, sleep = Sys.sleep,
+                       outbox = call_inbox(inbox, text)) {
   start <- as.numeric(Sys.time())
   tryCatch({
     inbox <- if (!is.null(inbox)) inbox_directory(inbox, text)
@@ -107,7 +127,7 @@ relay_call <- function(name, arguments, inbox, text, wait = 45, total = 54, slee
       return(tool_content(text$no_live_session, error = TRUE))
     }
 
-    exchange <- tempfile(paste0("call-", session$token, "-"), tmpdir = inbox)
+    exchange <- tempfile(paste0("call-", session$token, "-"), tmpdir = outbox)
     if (!dir.create(exchange, mode = "0700", showWarnings = FALSE)) {
       stop(simpleError(text$inbox_unavailable))
     }

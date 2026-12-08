@@ -1,5 +1,6 @@
 {
   "session_ready": "AI 앱의 요청을 받을 준비가 됐습니다. AI가 보낸 코드와 결과가 여기에 나옵니다. 이 세션에는 실제 자료를 따로 불러오지 마세요.",
+  "listener_unavailable": "later 패키지를 불러오지 못해 요청을 받을 수 없습니다. install.packages(\"later\")로 다시 설치한 뒤 add_data()를 실행하세요.",
   "session_replaced": "다른 R 세션이 AI 앱의 요청을 받습니다.",
   "legacy_cleanup_failed": "이전 버전이 저장한 암호화 자료나 요청을 지우지 못했습니다.",
   "runner_refresh_failed": "기존 ChatGPT 실행 파일을 갱신하지 못했습니다.",

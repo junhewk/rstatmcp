@@ -227,6 +227,8 @@ batch_expected <- paste(c(
   "@echo off", "rem Without arguments, serves MCP over stdio.",
   paste("rem", package_ns$command_usage('"path\\to\\run.cmd"')),
   "setlocal DisableDelayedExpansion", 'set "ERRORLEVEL="', "chcp 65001 >nul",
+  paste0('set "', c("LC_ALL", "LC_COLLATE", "LC_CTYPE", "LC_MONETARY", "LC_NUMERIC", "LC_TIME", "LANG"), '="'),
+  paste0('set "RSTATMCP_INBOX=', package_ns$request_inbox(text, "win32"), '"'),
   '"C:\\Program Files\\R \ud55c\uae00 (50%% & !)\\bin\\Rscript.exe" --vanilla "%~dp0launcher.R" %*',
   "exit /b %errorlevel%", ""
 ), collapse = "\r\n")

@@ -190,3 +190,39 @@ check_saving <- function() {
 }
 
 check_saving()
+
+check_tcl_timer <- function() {
+  # A timer that comes due while R code runs must wait.
+  polled <- FALSE
+  cancel <- package_ns$tcl_timer(function() polled <<- TRUE)()
+  Sys.sleep(0.7)
+  tcltk::tcl("update")
+  cancel()
+  stopifnot(!polled, length(strsplit(tcltk::tclvalue(tcltk::tcl("after", "info")), " ")[[1L]]) == 0L)
+}
+if (!identical(Sys.info()[["sysname"]], "Darwin") && capabilities("tcltk") &&
+    suppressWarnings(requireNamespace("tcltk", quietly = TRUE))) check_tcl_timer()
+
+check_sandbox_inbox <- function() {
+  root <- tempfile("sandbox-inbox-")
+  container <- file.path(root, "Packages", "OpenAI.Codex_test", "AC", "#!sandbox.{1}", "Temp")
+  stopifnot(dir.create(container, recursive = TRUE))
+  on.exit(unlink(root, recursive = TRUE))
+  root <- package_ns$normalize_directory(root)
+  inbox <- file.path(root, "rstatmcp-inbox")
+  own <- file.path(package_ns$normalize_directory(container), "rstatmcp-inbox")
+  ai <- package_ns$ai_text()
+  stopifnot(identical(package_ns$session_inbox(ai, "C:\\Temp\\rstatmcp-inbox"), "C:/Temp/rstatmcp-inbox"),
+            identical(package_ns$call_inbox(inbox, ai, file.path(root, "other")), inbox),
+            length(package_ns$sandbox_inboxes(root)) == 0L)
+  session <- package_ns$register_live_session(inbox, ai)
+  outbox <- package_ns$call_inbox(inbox, ai, own)
+  stopifnot(identical(outbox, own), identical(package_ns$sandbox_inboxes(root), own))
+  result <- package_ns$relay_call("describe_data", NULL, inbox, ai, outbox = outbox, sleep = function(delay) {
+    stopifnot(length(list.files(inbox, pattern = "^call-")) == 0L,
+              package_ns$listen_once(session, file.path(root, "queue"), root, ai,
+                                     sandboxes = package_ns$sandbox_inboxes(root)))
+  })
+  stopifnot(startsWith(result$content[[1L]]$text, ai$connected), length(list.files(own)) == 0L)
+}
+check_sandbox_inbox()

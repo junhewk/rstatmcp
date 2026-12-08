@@ -1,3 +1,8 @@
+# rstatmcp 0.3.2
+
+- On Windows, requests from 'ChatGPT Work' now reach 'RStudio' although 'ChatGPT' gives its commands a separate temporary folder, and Korean text in those requests is kept.
+- On Windows, the listener uses 'tcltk' when an application control policy blocks the compiled code of 'later' or 'Rcpp'.
+
 # rstatmcp 0.3.1
 
 - On Windows, requests from the 'ChatGPT' sandbox no longer depend on seeing the 'RStudio' process, which belongs to a different user there.

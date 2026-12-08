@@ -2,7 +2,7 @@
 
 `R CMD check --as-cran --no-manual` on Linux with R 4.2.3 and R 4.6.2: no errors, no warnings. NOTEs: new submission, and two from the check container (no pandoc; on R 4.2.3 the current time could not be verified).
 
-The main workflow was also run on macOS with R 4.6.2. Still to do before submission: the PDF manual and Windows, which is untested.
+The main workflow was also run on macOS with R 4.6.2. R 4.5.2 for Windows ran it under Wine. Still to do before submission: the PDF manual and a full run on Windows itself.
 
 ## Interactive use
 

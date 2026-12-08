@@ -80,7 +80,7 @@ handle_mcp_line <- function(bytes, text, server_info, inbox = NULL) {
 serve_stdio <- function(inbox) {
   name <- package_name()
   text <- ai_text()
-  if (missing(inbox)) inbox <- request_inbox(text)
+  if (missing(inbox)) inbox <- session_inbox(text)
   server_info <- list(name = name, version = as.character(getNamespaceVersion(name)))
   input <- file("stdin", open = "rb")
   on.exit(close(input))

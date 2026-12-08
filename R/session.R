@@ -19,11 +19,12 @@ register_live_session <- function(inbox, text) {
   list(inbox = inbox, token = token, marker = marker)
 }
 
-listen_once <- function(session, queue, home, text = ai_text(), user = user_text()) {
+listen_once <- function(session, queue, home, text = ai_text(), user = user_text(),
+                        sandboxes = sandbox_inboxes()) {
   if (!identical(read_inbox_session(session$inbox)$token, session$token)) return(FALSE)
   if (isTRUE(.live_state$busy)) return(TRUE)
   pattern <- paste0("^call-", session$token, "-[a-z0-9]+$")
-  entries <- list.files(session$inbox, pattern = pattern, full.names = TRUE)
+  entries <- list.files(c(session$inbox, sandboxes), pattern = pattern, full.names = TRUE)
   if (!length(entries)) return(TRUE)
   pending <- file.path(entries, "call.json")
   links <- Sys.readlink(pending)
@@ -71,24 +72,52 @@ stop_listener <- function() {
   invisible(NULL)
 }
 
-schedule_listener <- function(session, queue, home) {
+later_timer <- function(poll) function() later::later(poll, delay = 0.5, loop = later::global_loop())
+
+tcl_timer <- function(poll) {
+  id <- NULL
+  # tcltk keeps every callback function, so reuse this one.
+  run <- function() {
+    # Tcl also runs timers while R code is busy. R is idle if the first active call is
+    # the try() that tcltk puts around this function.
+    first <- as.list(sys.call(1L))
+    idle <- identical(first[[1L]], quote(try)) && is.call(first[[2L]]) && identical(first[[2L]][[1L]], run)
+    if (idle) poll() else start()
+    invisible(NULL)
+  }
+  start <- function() {
+    id <<- tcltk::tclvalue(tcltk::tcl("after", 500L, run))
+    function() invisible(tcltk::tcl("after", "cancel", id))
+  }
+  start
+}
+
+listener_timer <- function() {
+  if (requireNamespace("later", quietly = TRUE)) return(later_timer)
+  # Windows can block the compiled code that later needs. R for Windows includes tcltk.
+  if (.Platform$OS.type == "windows" && requireNamespace("tcltk", quietly = TRUE)) return(tcl_timer)
+  NULL
+}
+
+schedule_listener <- function(session, queue, home, timer) {
   text <- ai_text()
   poll <- function() {
     if (!identical(.live_state$session$token, session$token)) return(invisible(NULL))
     keep <- tryCatch(listen_once(session, queue, home, text),
                      error = function(error) TRUE, interrupt = function(error) TRUE)
     if (keep) {
-      .live_state$cancel <- later::later(poll, delay = 0.5, loop = later::global_loop())
+      .live_state$cancel <- start()
     } else {
       stop_listener()
       cat(user_text()$session_replaced, "\n", sep = "")
     }
     invisible(NULL)
   }
-  .live_state$cancel <- later::later(poll, delay = 0.5, loop = later::global_loop())
+  start <- timer(poll)
+  .live_state$cancel <- start()
 }
 
-start_listener <- function(inbox, queue, home, text) {
+start_listener <- function(inbox, queue, home, text, timer = listener_timer()) {
   previous <- .live_state$session
   if (!is.null(previous) && identical(previous$inbox, inbox) &&
       identical(read_inbox_session(inbox)$token, previous$token) && file.exists(previous$marker)) {
@@ -105,7 +134,7 @@ start_listener <- function(inbox, queue, home, text) {
     }, onexit = TRUE)
     .live_state$has_finalizer <- TRUE
   }
-  schedule_listener(session, queue, home)
+  schedule_listener(session, queue, home, timer)
   invisible(TRUE)
 }
 
@@ -118,8 +147,13 @@ complete_data_session <- function(queue, text, data_dir = tools::R_user_dir(pack
   tryCatch(refresh_chatgpt_runner(data_dir, home, text), error = function(error) {
     message(text$runner_refresh_failed)
   })
-  cat(if (start_listener(inbox, queue, home, text)) text$session_ready else text$inbox_unavailable,
-      "\n", sep = "")
+  timer <- listener_timer()
+  status <- if (is.null(timer)) {
+    text$listener_unavailable
+  } else if (start_listener(inbox, queue, home, text, timer)) {
+    text$session_ready
+  } else text$inbox_unavailable
+  cat(status, "\n", sep = "")
   invisible(NULL)
 }
 

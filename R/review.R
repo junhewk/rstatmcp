@@ -156,7 +156,8 @@ log_review <- function(home, item, decision, outcome, text, number = item$id, ti
   row <- audit_row(c(format(time, "%Y-%m-%d %H:%M:%S %z"), number, summary,
                      decisions[[decision]], outcomes[[outcome]]))
   stream <- file(log, "ab")
-  on.exit(close(stream), add = TRUE)
+  # Windows cannot delete the staged link while the log is open.
+  on.exit(close(stream), add = TRUE, after = FALSE)
   writeBin(c(if (!length(start)) header, charToRaw(enc2utf8(row))), stream)
 }
 

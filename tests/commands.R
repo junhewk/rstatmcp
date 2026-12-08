@@ -127,6 +127,6 @@ check_commands <- function() {
   input <- file.path(root, "mcp.input")
   writeLines('{"jsonrpc":"2.0","method":"initialize","id":1}', input, useBytes = TRUE)
   hello <- jsonlite::parse_json(passed(spawn(input = input)))
-  stopifnot(hello$id == 1L, identical(hello$result$serverInfo$version, "0.3.1"))
+  stopifnot(hello$id == 1L, identical(hello$result$serverInfo$version, "0.3.2"))
 }
 check_commands()

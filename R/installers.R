@@ -229,9 +229,15 @@ chatgpt_runner <- function(config) {
     rscript <- gsub("%", "%%", rscript, fixed = TRUE, useBytes = TRUE)
     Encoding(rscript) <- "UTF-8"
     usage <- command_usage('"path\\to\\run.cmd"', text)
+    # ChatGPT sets LC_ALL=C.UTF-8, which R for Windows rejects. Its own default is UTF-8.
+    cleared <- c("LC_ALL", "LC_COLLATE", "LC_CTYPE", "LC_MONETARY", "LC_NUMERIC", "LC_TIME", "LANG")
+    inbox <- request_inbox(config$text, config$platform)
+    if (!is.null(inbox)) {
+      inbox <- paste0('set "RSTATMCP_INBOX=', gsub("%", "%%", enc2utf8(inbox), fixed = TRUE), '"')
+    }
     script <- paste(c("@echo off", paste("rem", text$stdio_usage),
                       paste("rem", usage), "setlocal DisableDelayedExpansion", 'set "ERRORLEVEL="',
-                      "chcp 65001 >nul", paste0('"', rscript, '" --vanilla "%~dp0launcher.R" %*'),
+                      "chcp 65001 >nul", paste0('set "', cleared, '="'), inbox, paste0('"', rscript, '" --vanilla "%~dp0launcher.R" %*'),
                       "exit /b %errorlevel%", ""), collapse = "\r\n")
   } else {
     filename <- "run.sh"

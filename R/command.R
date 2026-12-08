@@ -63,7 +63,7 @@ print_command_result <- function(result, name, text) {
   isTRUE(result$isError)
 }
 
-run_command <- function(arguments, inbox = request_inbox(text)) {
+run_command <- function(arguments, inbox = session_inbox(text)) {
   text <- ai_text()
   name <- arguments[[1L]]
   values <- arguments[-1L]
