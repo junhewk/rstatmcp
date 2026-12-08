@@ -1,8 +1,7 @@
-.data_session <- new.env(parent = emptyenv())
+read_data_csv <- function(path, text) read_csv_bytes(read_file_bytes(path), text)
 
-read_data_csv <- function(path, text) {
+read_csv_bytes <- function(bytes, text) {
   raw_data <- tryCatch(suppressWarnings({
-    bytes <- read_file_bytes(path)
     if (identical(utils::head(bytes, 3L), as.raw(c(239, 187, 191)))) {
       bytes <- bytes[-(1:3)]
     }
@@ -197,22 +196,17 @@ inspect_column <- function(values, name, text) {
   profile
 }
 
-inspect_data_file <- function(path, text) {
-  data <- read_data_csv(path, text)
+inspect_data <- function(data, text) {
   profiles <- lapply(names(data), function(name) inspect_column(data[[name]], name, text))
   names(profiles) <- names(data)
   profiles
 }
 
-prepare_dataset <- function(profiles) {
+prepare_dataset <- function(profiles, id = basename(tempfile("dataset-"))) {
   choices <- lapply(profiles, "[[", "choice")
   shown <- Filter(function(choice) is.null(choice$reason), choices)
   columns <- if (length(shown)) lapply(shown, "[[", "metadata") else empty_object()
-  snapshot <- list(id = basename(tempfile("dataset-")), columns = columns)
-  values <- lapply(shown, "[[", "values")
-  size <- if (length(profiles)) length(profiles[[1L]]$values) else 0L
-  data <- selected_frame(values, columns, size)
-  list(snapshot = snapshot, data = data)
+  list(id = id, columns = columns)
 }
 
 selected_frame <- function(values, columns, size) {
@@ -227,8 +221,9 @@ selected_frame <- function(values, columns, size) {
   structure(values, names = names(columns), row.names = seq_len(size), class = "data.frame")
 }
 
-reload_data <- function(path, columns, text) {
-  raw <- read_data_csv(path, text)
+reload_data <- function(path, columns, text) restore_dataset(read_data_csv(path, text), columns, text)
+
+restore_dataset <- function(raw, columns, text) {
   missing <- setdiff(names(columns), names(raw))
   if (length(missing)) {
     stop(simpleError(sprintf(text$missing_columns, paste(clean_console(missing), collapse = ", "))))
@@ -285,13 +280,6 @@ describe_snapshot <- function(snapshot, text) {
   paste(descriptions, collapse = "\n")
 }
 
-save_dataset <- function(path, prepared, queue, text) {
-  write_dataset(prepared$snapshot, queue, text)
-  .data_session$current <- list(id = prepared$snapshot$id, path = path,
-                                columns = prepared$snapshot$columns, data = prepared$data)
-  invisible(NULL)
-}
-
 pad_display <- function(values) {
   widths <- nchar(values, type = "width")
   paste0(values, strrep(" ", max(widths) - widths))
@@ -345,17 +333,7 @@ warn_data_location <- function(path, text, platform = desktop_platform(text),
   if (connected) cat(text$connected_folder, "\n", sep = "")
 }
 
-add_data <- function() {
-  text <- install_text()
-  if (!interactive()) {
-    stop(text$data_interactive, call. = FALSE)
-  }
-  path <- tryCatch(suppressWarnings(file.choose()), error = function(error) NULL)
-  if (is.null(path)) {
-    return(invisible(NULL))
-  }
-  warn_data_location(path, text)
-  profiles <- inspect_data_file(path, text)
+choose_columns <- function(profiles, id, text) {
   repeat {
     show_choices(profiles, text)
     answer <- trimws(readline(text$choose_column))
@@ -376,8 +354,7 @@ add_data <- function() {
       next
     }
 
-    prepared <- prepare_dataset(profiles)
-    snapshot <- prepared$snapshot
+    snapshot <- prepare_dataset(profiles, id)
     cat(describe_snapshot(snapshot, text), "\n", sep = "")
     cat(text$practice_preview, "\n")
     print(practice_data(snapshot$columns)[1:3, , drop = FALSE], row.names = FALSE)
@@ -385,10 +362,51 @@ add_data <- function() {
     if (action == 2L) {
       next
     }
-    if (action == 1L) {
-      save_dataset(path, prepared, queue_directory(), text)
-      cat(text$data_saved, "\n")
-    }
-    return(invisible(NULL))
+    return(if (action == 1L) snapshot else NULL)
   }
+}
+
+add_data_file <- function(queue, text, choose_file = file.choose, ask = openssl::askpass,
+                          confirm = confirm_review, select = choose_columns) {
+  on.exit({
+    rm(list = intersect(c("bytes", "password", "checked", "profiles"), ls()), envir = environment())
+    invisible(gc())
+  })
+  path <- tryCatch(suppressWarnings(choose_file()), error = function(error) NULL)
+  if (is.null(path)) return(invisible(NULL))
+  warn_data_location(path, text)
+  cat(text$vault_reason, "\n", sep = "")
+  previous_id <- read_dataset(queue, text)$id
+  replacing <- file.exists(vault_path(queue))
+  if (replacing && !isTRUE(confirm(text$vault_replace, text))) return(invisible(NULL))
+  password <- new_vault_password(text, ask)
+  if (is.null(password)) return(invisible(NULL))
+
+  bytes <- tryCatch(suppressWarnings(read_file_bytes(path)), error = function(error) stop(simpleError(text$csv_unreadable)))
+  id <- basename(tempfile("dataset-"))
+  stage <- tempfile("rstatmcp-vault-")
+  on.exit(unlink(stage, expand = FALSE), add = TRUE)
+  encrypted <- tryCatch(encrypt_vault(bytes, basename(path), id, password, text),
+                        error = function(error) vault_error(text))
+  write_atomic(stage, encrypted, text, mode = private_file_mode())
+  encrypted <- read_file_bytes(stage)
+  checked <- decrypt_vault(vault_parts(encrypted, id, text), password, text)
+  if (!identical(checked$bytes, bytes) || !identical(checked$name, enc2utf8(basename(path)))) vault_error(text)
+  rm(checked, password)
+  profiles <- inspect_data(read_csv_bytes(bytes, text), text)
+  rm(bytes)
+  dataset <- select(profiles, id, text)
+  if (is.null(dataset)) return(invisible(NULL))
+  rm(profiles)
+  if (!identical(dataset$id, id)) stop(simpleError(text$dataset_changed))
+  save_vault(queue, encrypted, dataset, previous_id, replacing, text)
+  invisible(gc())
+  cat(text$vault_done, "\n", sep = "")
+  invisible(NULL)
+}
+
+add_data <- function() {
+  text <- install_text()
+  if (!interactive()) stop(text$data_interactive, call. = FALSE)
+  add_data_file(queue_directory(), text)
 }

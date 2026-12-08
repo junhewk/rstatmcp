@@ -43,6 +43,24 @@ check_summary <- function(summary, text) {
   }
 }
 
+request_arguments <- function(type) {
+  if (type == "run") c("code", "summary", "packages") else "packages"
+}
+
+validated_request <- function(type, arguments, dataset, text) {
+  check_fields(arguments, request_arguments(type), text)
+  packages <- check_packages(arguments$packages, text)
+  if (type == "packages") {
+    if (!length(packages)) argument_error("packages", text)
+    return(list(type = "packages", packages = as.list(packages)))
+  }
+  if (is.null(dataset)) stop(simpleError(text$dataset_changed))
+  check_summary(arguments$summary, text)
+  packages <- unique(c(packages, check_code(arguments$code, text)))
+  list(type = "run", dataset_id = dataset$id, code = arguments$code,
+       summary = arguments$summary, packages = as.list(packages))
+}
+
 check_code <- function(code, text = install_text(), require_data = TRUE) {
   if (!is_json_string(code) || nchar(code) > 30000L) {
     argument_error("code", text)

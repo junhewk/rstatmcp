@@ -96,13 +96,13 @@ writeBin(charToRaw(enc2utf8(csv_text(lapply(columns, "[", 1L)))), one_row)
 empty <- file.path(root, "empty.csv")
 writeBin(raw(0L), empty)
 for (bad in c(one_row, empty, paste0(path, ".missing"))) {
-  problem <- tryCatch(package_ns$inspect_data_file(bad, text), error = identity)
+  problem <- tryCatch(package_ns$inspect_data(package_ns$read_data_csv(bad, text), text), error = identity)
   stopifnot(inherits(problem, "error"),
             !grepl("PRIVATE_CSV_PATH", conditionMessage(problem), fixed = TRUE))
 }
 stopifnot(!dir.exists(queue))
 
-profiles <- package_ns$inspect_data_file(path, text)
+profiles <- package_ns$inspect_data(original, text)
 stopifnot(identical(profiles$patient_name$choice$reason, text$hidden_name),
           identical(profiles[[korean_private]]$choice$reason, text$hidden_name),
           identical(profiles$people$choice$reason, text$hidden_people_names),
@@ -118,22 +118,21 @@ stopifnot(identical(profiles$patient_name$choice$reason, text$hidden_name),
 set.seed(713L)
 seed <- .Random.seed
 prepared <- package_ns$prepare_dataset(profiles)
-invisible(package_ns$practice_data(prepared$snapshot$columns))
+invisible(package_ns$practice_data(prepared$columns))
 stopifnot(identical(seed, .Random.seed), !dir.exists(queue))
 rm(".Random.seed", envir = .GlobalEnv)
-package_ns$save_dataset(path, prepared, queue, text)
-active <- package_ns$.data_session$current
-stopifnot(identical(active$path, path),
-          identical(as.character(active$data$arm), profiles$arm$choice$values),
-          identical(levels(active$data$arm), c("A", "B")), is.double(active$data$visit))
+package_ns$write_dataset(prepared, queue, text)
+active <- package_ns$restore_dataset(original, prepared$columns, text)
+stopifnot(identical(as.character(active$arm), profiles$arm$choice$values),
+          identical(levels(active$arm), c("A", "B")), is.double(active$visit))
 
 dataset <- package_ns$read_dataset(queue, text)
 stopifnot(setequal(names(dataset), c("id", "columns")),
           !any(c("patient_name", "people", "serial", "all_missing", "constant") %in% names(dataset$columns)),
           dataset$columns[[code_name]]$digits == 1L)
 practice <- package_ns$practice_data(dataset$columns)
-stopifnot(nrow(practice) == 200L, identical(names(practice), names(active$data)),
-          identical(levels(practice$merge), levels(active$data$merge)),
+stopifnot(nrow(practice) == 200L, identical(names(practice), names(active)),
+          identical(levels(practice$merge), levels(active$merge)),
           all(vapply(practice, function(values) sum(is.na(values)) == 4L, logical(1L))),
           !exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE))
 limits <- unlist(dataset$columns$glucose$range)
@@ -147,7 +146,7 @@ call_tool <- function(name, arguments = NULL) {
   request <- list(jsonrpc = "2.0", id = 1L, method = "tools/call",
                   params = list(name = name, arguments = arguments))
   bytes <- charToRaw(enc2utf8(package_ns$encode_json(request)))
-  response <- package_ns$handle_mcp_line(bytes, text, list(name = "rstatmcp"), queue)
+  response <- package_ns$handle_mcp_line(bytes, text, list(name = "rstatmcp"), queue, inbox = NULL)
   wire <<- c(wire, package_ns$wire_json(response))
   stopifnot(is.null(response$error))
   response$result
@@ -155,7 +154,8 @@ call_tool <- function(name, arguments = NULL) {
 message_text <- function(result) result$content[[1L]]$text
 
 description <- call_tool("describe_data")
-stopifnot(identical(message_text(description), package_ns$describe_snapshot(prepared$snapshot, text)))
+stopifnot(identical(message_text(description),
+                    paste(package_ns$describe_snapshot(prepared, text), text$pick_rule, sep = "\n\n")))
 snippet_data <- function(snippet) {
   scope <- new.env(parent = baseenv())
   eval(parse(text = snippet, encoding = "UTF-8"), envir = scope)
@@ -198,7 +198,8 @@ stopifnot(isTRUE(call_tool("request_run", arguments)$isError))
 arguments$summary <- text$practice_only
 arguments$code <- paste(snippet, "nrow(data)", sep = "\n")
 stopifnot(isTRUE(call_tool("request_run", arguments)$isError),
-          isTRUE(package_ns$call_queue_tool("try_code", list(code = arguments$code), queue, text)$isError))
+          isTRUE(package_ns$call_queue_tool("try_code", list(title = "Snippet", code = arguments$code),
+                                           queue, text)$isError))
 arguments$code <- 'base::system("PRIVATE_CSV_PATH")'
 stopifnot(isTRUE(call_tool("request_run", arguments)$isError))
 packages <- call_tool("request_packages", list(packages = list("ggplot2")))
@@ -213,14 +214,14 @@ repeated_field <- paste0(
   '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_status",',
   '"arguments":{"id":1,"id":1}}}'
 )
-repeated_reply <- package_ns$handle_mcp_line(charToRaw(repeated_field), text, list(name = "rstatmcp"), queue)
+repeated_reply <- package_ns$handle_mcp_line(charToRaw(repeated_field), text, list(name = "rstatmcp"), queue, inbox = NULL)
 stopifnot(isTRUE(repeated_reply$result$isError))
 wire <- c(wire, package_ns$wire_json(repeated_reply))
 
 updated <- package_ns$prepare_dataset(profiles)
-package_ns$save_dataset(path, updated, queue, text)
+package_ns$write_dataset(updated, queue, text)
 old <- package_ns$read_queue_request(queue, 1L, text)
-stopifnot(identical(old$dataset_id, dataset$id), !identical(old$dataset_id, updated$snapshot$id),
+stopifnot(identical(old$dataset_id, dataset$id), !identical(old$dataset_id, updated$id),
           identical(message_text(call_tool("get_status", list(id = 1L))), sprintf(text$request_failed, 1L)),
           identical(message_text(call_tool("get_status", list(id = 2L))), sprintf(text$request_waiting, 2L)))
 

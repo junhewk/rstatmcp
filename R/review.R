@@ -23,26 +23,21 @@ prepare_packages <- function(packages, text, confirm) {
   TRUE
 }
 
-review_data <- function(dataset, text, choose_file, home, platform) {
-  current <- .data_session$current
-  if (identical(current$id, dataset$id)) return(current$data)
-  cat(text$reopen_csv, "\n", sep = "")
-  path <- tryCatch(suppressWarnings(choose_file()), error = function(error) NULL)
-  if (is.null(path)) return(NULL)
-  warn_data_location(path, text, platform, home)
-  data <- reload_data(path, dataset$columns, text)
-  .data_session$current <- list(id = dataset$id, path = path, columns = dataset$columns, data = data)
-  data
+clear_review_session <- function(session) {
+  rm(list = ls(session, all.names = TRUE), envir = session)
+  invisible(gc())
 }
 
 analysis_script <- function(code, columns, text) {
   functions <- c(
     function_source("read_file_bytes", read_file_bytes),
+    function_source("read_csv_bytes", read_csv_bytes),
     function_source("read_data_csv", read_data_csv),
     function_source("date_years", date_years),
     function_source("read_numbers", read_numbers),
     function_source("selected_frame", selected_frame),
     function_source("clean_console", clean_console),
+    function_source("restore_dataset", restore_dataset),
     function_source("reload_data", reload_data)
   )
   labels <- text[c("csv_unreadable", "csv_too_small", "column_prefix", "other_category", "missing_columns")]
@@ -62,7 +57,7 @@ review_run_failure <- function(result, practice, text) {
   }
 }
 
-run_review_item <- function(item, queue, home, platform, text, choose_file, confirm, retry = FALSE) {
+run_review_item <- function(item, queue, home, platform, text, ask, confirm, session, retry = FALSE) {
   packages <- check_packages(item$packages, text)
   if (item$type == "packages") {
     if (!prepare_packages(packages, text, confirm)) return(list(state = "later"))
@@ -84,7 +79,7 @@ run_review_item <- function(item, queue, home, platform, text, choose_file, conf
   if (!identical(read_dataset(queue, text)$id, dataset$id)) {
     stop(simpleError(text$dataset_changed))
   }
-  data <- review_data(dataset, text, choose_file, home, platform)
+  data <- review_vault_data(queue, dataset, session, text, ask)
   if (is.null(data)) return(list(state = "later"))
   if (!identical(read_dataset(queue, text)$id, dataset$id)) {
     stop(simpleError(text$dataset_changed))
@@ -176,8 +171,12 @@ claim_review <- function(path, claim, previous, queue, text) {
   marker
 }
 
-review_item <- function(item, decision, queue, home, platform, text, choose_file = file.choose,
-                        confirm = confirm_review) {
+review_item <- function(item, decision, queue, home, platform, text, ask = openssl::askpass,
+                        confirm = confirm_review, session = NULL) {
+  if (is.null(session)) {
+    session <- new.env(parent = emptyenv())
+    on.exit(clear_review_session(session))
+  }
   path <- result_path(queue, item$id)
   if (file.exists(path)) return(invisible(NULL))
   claim <- file.path(dirname(path), ".reviewing")
@@ -193,12 +192,12 @@ review_item <- function(item, decision, queue, home, platform, text, choose_file
   }
   marker <- claim_review(path, claim, previous, queue, text)
   if (is.null(marker)) return(invisible(NULL))
-  on.exit(if (dir.exists(marker)) unlink(claim, recursive = TRUE, expand = FALSE))
+  on.exit(if (dir.exists(marker)) unlink(claim, recursive = TRUE, expand = FALSE), add = TRUE)
 
   result <- if (decision == "decline") {
     list(state = "declined")
   } else {
-    tryCatch(run_review_item(item, queue, home, platform, text, choose_file, confirm, retry),
+    tryCatch(run_review_item(item, queue, home, platform, text, ask, confirm, session, retry),
              error = function(error) list(state = "failed", expression = 0L, message = conditionMessage(error)),
              interrupt = function(error) list(state = "failed", expression = 0L, message = text$run_interrupted))
   }
@@ -239,7 +238,11 @@ review <- function() {
   platform <- desktop_platform(text)
   home <- os_home(list(platform = platform, text = text))
   queue <- queue_directory()
+  session <- new.env(parent = emptyenv())
+  on.exit(clear_review_session(session))
+  import_inbox(queue, text)
   ids <- request_ids(queue)
+  ids <- ids[order(file.mtime(file.path(request_directory(queue, ids), "request.json")), ids)]
   items <- lapply(ids[!file.exists(result_path(queue, ids))], function(id) read_queue_request(queue, id, text))
   dataset <- read_dataset(queue, text)
   items <- Filter(function(item) {
@@ -268,7 +271,7 @@ review <- function() {
       log_review(queue, home, item, "later", "waiting", text)
       next
     }
-    result <- review_item(item, decision, queue, home, platform, text)
+    result <- review_item(item, decision, queue, home, platform, text, session = session)
     if (identical(result$state, "done") && !is.null(result$output)) {
       open_results_folder(result$output, platform, text)
       cat(text$results_notice, "\n", sep = "")

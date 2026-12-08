@@ -2,6 +2,10 @@ queue_directory <- function() {
   file.path(tools::R_user_dir(package_name(), "data"), "queue")
 }
 
+first_inbox_id <- 100000L
+last_inbox_id <- 999999L
+waiting_limit <- 20L
+
 read_queue_json <- function(path, text) {
   if (!file.exists(path)) {
     return(NULL)
@@ -29,9 +33,9 @@ write_queue_json <- function(path, json, text, staging = dirname(path)) {
   }), error = function(error) stop(text$queue_write_failed, call. = FALSE))
 }
 
-write_dataset <- function(dataset, queue, text) {
+write_dataset <- function(dataset, queue, text, staging = queue) {
   ensure_directory(queue, text)
-  write_queue_json(file.path(queue, "dataset.json"), encode_json(dataset), text)
+  write_queue_json(file.path(queue, "dataset.json"), encode_json(dataset), text, staging)
 }
 
 read_queue_request <- function(queue, id, text) {
@@ -64,6 +68,35 @@ request_ids <- function(queue) {
   sort(ids[!is.na(ids)])
 }
 
+request_directory <- function(queue, id) {
+  file.path(queue, "requests", as.character(id))
+}
+
+request_slot_exists <- function(queue, id) {
+  path <- request_directory(queue, id)
+  file.exists(path) || isTRUE(nzchar(Sys.readlink(path), keepNA = TRUE))
+}
+
+waiting_requests <- function(queue, dataset, text) {
+  ids <- request_ids(queue)
+  pending <- ids[!file.exists(result_path(queue, ids))]
+  Filter(function(item) {
+    !is.null(item) && (item$type == "packages" ||
+                     (item$type == "run" && identical(item$dataset_id, dataset$id)))
+  }, lapply(pending, function(id) read_queue_request(queue, id, text)))
+}
+
+check_request_capacity <- function(request, waiting, text) {
+  for (item in waiting) {
+    if (identical(item$type, request$type) && identical(item$code, request$code) &&
+        setequal(unlist(item$packages), unlist(request$packages))) {
+      return(as.integer(item$id))
+    }
+  }
+  if (length(waiting) >= waiting_limit) stop(simpleError(text$queue_full))
+  NULL
+}
+
 read_queue_result <- function(queue, id, text) {
   result <- read_queue_json(result_path(queue, id), text)
   if (!is.null(result) &&
@@ -84,18 +117,22 @@ retire_writer <- function(directory, token) {
   FALSE
 }
 
+queue_unwritable <- function(text) {
+  stop(errorCondition(text$queue_write_failed, class = "rstatmcp_queue_unwritable"))
+}
+
 acquire_writer <- function(directory, text) {
   tryCatch({
     ensure_directory(directory, text)
     ensure_directory(file.path(directory, ".writer-retired"), text)
-  }, error = function(error) stop(text$queue_write_failed, call. = FALSE))
+  }, error = function(error) queue_unwritable(text))
   lock <- file.path(directory, ".writer")
   candidate <- tempfile(".writer-", tmpdir = directory)
   token <- paste0("owner-", Sys.getpid(), "-", basename(candidate))
   on.exit(unlink(candidate, recursive = TRUE, expand = FALSE))
   if (!dir.create(candidate, showWarnings = FALSE, mode = "0700") ||
       !dir.create(file.path(candidate, token), showWarnings = FALSE, mode = "0700")) {
-    stop(text$queue_write_failed, call. = FALSE)
+    queue_unwritable(text)
   }
   deadline <- Sys.time() + 3
   repeat {
@@ -126,54 +163,46 @@ acquire_writer <- function(directory, text) {
   }
 }
 
-enqueue_request <- function(queue, request, text) {
+publish_request <- function(queue, id, request, owner, text) {
+  claim <- request_directory(queue, id)
+  if (!dir.create(claim, showWarnings = FALSE, mode = "0700")) {
+    if (request_slot_exists(queue, id)) return(FALSE)
+    queue_unwritable(text)
+  }
+  published <- FALSE
+  on.exit(if (!published) unlink(claim, recursive = TRUE, expand = FALSE))
+  json <- encode_json(c(list(id = id), request))
+  # A reclaimed lease can no longer publish through its unique staging path.
+  tryCatch(write_queue_json(file.path(claim, "request.json"), json, text, staging = owner),
+           error = function(error) {
+             if (!dir.exists(owner)) stop(simpleError(text$queue_busy))
+             queue_unwritable(text)
+           })
+  published <- TRUE
+  TRUE
+}
+
+enqueue_request <- function(queue, request, text, inbox = NULL) {
   directory <- file.path(queue, "requests")
   # The cap and deduplication share a short critical section across gateway processes.
   owner <- acquire_writer(directory, text)
   on.exit(if (dir.exists(owner)) retire_writer(directory, basename(owner)))
+  inbox <- optional_inbox(inbox, text)
+  if (inbox_writing(inbox)) stop(simpleError(text$queue_busy))
 
   dataset <- read_dataset(queue, text)
   if (request$type == "run" && !identical(dataset$id, request$dataset_id)) {
     stop(text$dataset_changed, call. = FALSE)
   }
-  ids <- request_ids(queue)
-  pending <- ids[!file.exists(result_path(queue, ids))]
-  waiting <- 0L
-  for (id in pending) {
-    previous <- read_queue_request(queue, id, text)
-    if (is.null(previous) || previous$type == "obsolete" ||
-        (previous$type == "run" && !identical(previous$dataset_id, dataset$id))) {
-      next
-    }
-    if (identical(previous$type, request$type) && identical(previous$code, request$code) &&
-        setequal(unlist(previous$packages), unlist(request$packages))) {
-      return(id)
-    }
-    waiting <- waiting + 1L
-  }
-  if (waiting >= 20L) {
-    stop(text$queue_full, call. = FALSE)
-  }
+  pending <- c(waiting_requests(queue, dataset, text), waiting_inbox_requests(inbox, queue, dataset, text))
+  duplicate <- check_request_capacity(request, pending, text)
+  if (!is.null(duplicate)) return(duplicate)
 
-  id <- max(c(0L, ids))
-  repeat {
-    if (id == .Machine$integer.max) {
-      stop(text$queue_write_failed, call. = FALSE)
-    }
+  ordinary <- request_ids(queue)
+  id <- max(c(0L, ordinary[ordinary < first_inbox_id]))
+  while (id < first_inbox_id - 1L) {
     id <- id + 1L
-    claim <- file.path(directory, as.character(id))
-    if (dir.create(claim, showWarnings = FALSE, mode = "0700")) {
-      break
-    }
-    if (!file.exists(claim)) {
-      stop(text$queue_write_failed, call. = FALSE)
-    }
+    if (publish_request(queue, id, request, owner, text)) return(id)
   }
-  published <- FALSE
-  on.exit(if (!published) unlink(claim, recursive = TRUE, expand = FALSE), add = TRUE, after = FALSE)
-  record <- c(list(id = id), request)
-  # A reclaimed lease can no longer publish through its unique staging path.
-  write_queue_json(file.path(claim, "request.json"), encode_json(record), text, staging = owner)
-  published <- TRUE
-  id
+  stop(simpleError(text$queue_write_failed))
 }

@@ -84,7 +84,9 @@ check_server <- function() {
   launcher <- package_ns$launcher_source(config$name, package_lib, jsonlite_lib, locale)
   stopifnot(endsWith(launcher, "server()\n"))
   launcher <- paste0(substr(launcher, 1L, nchar(launcher) - nchar("server()\n")),
-                     "server(", package_ns$r_path_literal(file.path(root, "queue")), ")\n")
+                     "stopifnot(!\"openssl\" %in% loadedNamespaces())\n",
+                     "server(", package_ns$r_path_literal(file.path(root, "queue")), ", inbox = NULL)\n",
+                     "stopifnot(!\"openssl\" %in% loadedNamespaces())\n")
   stopifnot(all(as.integer(charToRaw(launcher)) < 128L))
   env_check <- 'stopifnot(all(is.na(Sys.getenv(c("LANG", "LC_ALL"), unset = NA_character_))))\n'
   writeBin(charToRaw(paste0(env_check, launcher)), script)
@@ -175,7 +177,7 @@ check_server <- function() {
             identical(run$inputSchema$properties$packages$type, "array"),
             all(schema_sizes < 4800L))
   content <- first[[5L]]$result$content
-  stopifnot(identical(content, list(list(type = "text", text = text$connected))))
+  stopifnot(identical(content, list(list(type = "text", text = paste(text$connected, text$pick_rule, sep = "\n\n")))))
 
   invalid <- replies[5L + seq_along(codes)]
   stopifnot(identical(vapply(invalid, function(reply) as.integer(reply$error$code), integer(1)), codes),
@@ -194,7 +196,8 @@ check_server <- function() {
   }, logical(1L))), replies[[tail(large_indices, 1L)]]$error$code == -32601L)
   for (index in seq_along(no_data_tools)) {
     reply <- replies[[null_index + length(large_ids) + index]]
-    stopifnot(identical(reply$id, no_data_tools[[index]]), identical(reply$result$content, content))
+    stopifnot(identical(reply$id, no_data_tools[[index]]),
+              identical(reply$result$content, list(list(type = "text", text = text$connected))))
   }
   pong <- replies[[length(replies)]]
   stopifnot(identical(replies[[length(replies) - 1L]]$id, long_id),
@@ -215,7 +218,7 @@ check_server <- function() {
 
 check_handler_output <- function() {
   handle <- package_ns$handle_mcp_line
-  environment(handle) <- list2env(list(dispatch_mcp = function(request, text, server_info, queue) {
+  environment(handle) <- list2env(list(dispatch_mcp = function(request, text, server_info, queue, inbox) {
     cat("Printed by the handler\n")
     list(jsonrpc = "2.0", id = request$id, result = package_ns$empty_object())
   }), parent = package_ns)

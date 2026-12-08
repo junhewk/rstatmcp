@@ -14,7 +14,9 @@ rpc_id <- function(request) {
   NULL
 }
 
-dispatch_mcp <- function(request, text, server_info, queue = queue_directory()) {
+mcp_line_limit <- 256L * 1024L
+
+dispatch_mcp <- function(request, text, server_info, queue = queue_directory(), inbox = request_inbox(text)) {
   id <- rpc_id(request)
   if (!is_json_object(request) || !identical(request[["jsonrpc"]], "2.0") ||
       !is_json_string(request[["method"]])) {
@@ -49,14 +51,14 @@ dispatch_mcp <- function(request, text, server_info, queue = queue_directory()) 
           !(params[["name"]] %in% tool_names(text))) {
         return(rpc_error(id, -32602L, "Unknown tool or invalid params"))
       }
-      call_queue_tool(params[["name"]], params[["arguments"]], queue, text)
+      call_queue_tool(params[["name"]], params[["arguments"]], queue, text, inbox)
     },
     return(rpc_error(id, -32601L, "Method not found"))
   )
   list(jsonrpc = "2.0", id = id, result = result)
 }
 
-handle_mcp_line <- function(bytes, text, server_info, queue = queue_directory()) {
+handle_mcp_line <- function(bytes, text, server_info, queue = queue_directory(), inbox = request_inbox(text)) {
   sink(stderr())
   on.exit(sink())
 
@@ -70,12 +72,12 @@ handle_mcp_line <- function(bytes, text, server_info, queue = queue_directory())
   if (inherits(request, "error")) {
     return(rpc_error(NULL, -32700L, "Parse error"))
   }
-  tryCatch(dispatch_mcp(request, text, server_info, queue), error = function(error) {
+  tryCatch(dispatch_mcp(request, text, server_info, queue, inbox), error = function(error) {
     rpc_error(rpc_id(request), -32603L, "Internal error")
   })
 }
 
-serve_stdio <- function(queue = queue_directory()) {
+serve_stdio <- function(queue = queue_directory(), inbox = request_inbox(text)) {
   name <- package_name()
   text <- install_text()
   server_info <- list(name = name, version = as.character(getNamespaceVersion(name)))
@@ -83,7 +85,7 @@ serve_stdio <- function(queue = queue_directory()) {
   on.exit(close(input))
 
   newline <- as.raw(10L)
-  buffer <- raw(256L * 1024L)
+  buffer <- raw(mcp_line_limit)
   used <- 0L
   oversized <- FALSE
   repeat {
@@ -94,7 +96,7 @@ serve_stdio <- function(queue = queue_directory()) {
       reply <- if (oversized) {
         rpc_error(NULL, -32700L, "Message exceeds the line size limit")
       } else if (used > 0L) {
-        handle_mcp_line(buffer[seq_len(used)], text, server_info, queue)
+        handle_mcp_line(buffer[seq_len(used)], text, server_info, queue, inbox)
       }
       if (!is.null(reply)) {
         writeLines(wire_json(reply), stdout(), useBytes = TRUE)

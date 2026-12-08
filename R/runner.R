@@ -133,6 +133,9 @@ run_worker <- function(code, data, output, text, platform = desktop_platform(tex
     if (status == 124L) {
       return(list(ok = FALSE, expression = 0L, message = text$runner_timeout))
     }
+    if (platform == "darwin" && status != 0L && sandbox_apply_failed(log)) {
+      return(list(ok = FALSE, expression = 0L, message = text$nested_sandbox, nested_sandbox = TRUE))
+    }
   } else {
     tryCatch(suppressWarnings({
       input <- pipe(command$pipe, "wb")
@@ -159,7 +162,18 @@ run_worker <- function(code, data, output, text, platform = desktop_platform(tex
 worker_file <- function(path) {
   # Do not follow a link created by the child when reading its results in the parent.
   links <- Sys.readlink(c(dirname(path), path))
-  all(is.na(links) | !nzchar(links)) && utils::file_test("-f", path)
+  if (!all(is.na(links) | !nzchar(links))) return(FALSE)
+  if (.Platform$OS.type == "unix") {
+    # Unlike utils::file_test(), Unix test -f excludes FIFOs and other special files.
+    return(system2("/bin/test", c("-f", shQuote(path, type = "sh")), stdout = FALSE, stderr = FALSE) == 0L)
+  }
+  utils::file_test("-f", path)
+}
+
+sandbox_apply_failed <- function(log) {
+  if (!worker_file(log)) return(FALSE)
+  bytes <- tryCatch(readBin(log, "raw", n = 16384L), error = function(error) raw())
+  length(grepRaw("sandbox_apply", bytes, fixed = TRUE)) > 0L
 }
 
 practice_files <- function(directory, prefix = "") {
@@ -176,7 +190,7 @@ practice_files <- function(directory, prefix = "") {
 
 run_practice <- function(code, columns, text, platform = desktop_platform(text),
                          home = os_home(list(platform = platform, text = text)),
-                         allow_unsandboxed = FALSE) {
+                         allow_unsandboxed = FALSE, title = NULL) {
   output <- tempfile("rstatmcp-practice-")
   ensure_directory(output, text)
   output <- normalize_directory(output)
@@ -191,5 +205,14 @@ run_practice <- function(code, columns, text, platform = desktop_platform(text),
     substr(captured, 1L, 20000L)
   } else ""
   result$files <- practice_files(output)
+  if (!is.null(title)) {
+    result$figures <- practice_figures(output, result$files)
+    if (result$ok) {
+      result$saved <- tryCatch(
+        suppressWarnings(save_practice_files(output, result$files, code, title, home, text)),
+        error = function(error) NULL
+      )
+    }
+  }
   result
 }

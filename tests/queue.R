@@ -42,7 +42,7 @@ launcher <- paste0(
   'while (!file.exists(file.path(root, "start"))) {', "\n",
   '  if (Sys.time() >= deadline) stop("Workers did not start")', "\n",
   "  Sys.sleep(0.01)\n}\n",
-  'server(file.path(root, "queue"))', "\n",
+  'server(file.path(root, "queue"), inbox = NULL)', "\n",
   'invisible(file.create(paste0(mark, ".done")))', "\n"
 )
 script <- file.path(root, "worker.R")

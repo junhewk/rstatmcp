@@ -15,7 +15,8 @@ tool_definitions <- function(text, platform = desktop_platform(text)) {
   schemas <- list(
     describe_data = object_schema(),
     get_practice_data = object_schema(),
-    try_code = object_schema(list(code = code)),
+    try_code = object_schema(list(title = list(type = "string", minLength = 1L, description = text$practice_title),
+                                  code = code)),
     request_packages = object_schema(list(packages = c(packages, list(minItems = 1L)))),
     request_run = object_schema(list(code = code, summary = list(type = "string", maxLength = 500L),
                                      packages = packages)),
@@ -41,8 +42,21 @@ run_failure_heading <- function(practice, text) {
   if (isTRUE(practice)) text$practice_failed else if (identical(practice, FALSE)) text$real_failed
 }
 
-request_status <- function(queue, id, text) {
+request_status <- function(queue, id, text, inbox = request_inbox(text)) {
   item <- read_queue_request(queue, id, text)
+  if (is.null(item) && id >= first_inbox_id && id <= last_inbox_id) {
+    if (!request_slot_exists(queue, id)) {
+      inbox <- optional_inbox(inbox, text)
+      if (!is.null(inbox)) {
+        path <- inbox_request_path(inbox, id)
+        if (file.exists(path) && !is.null(read_inbox_request(path, queue, read_dataset(queue, text), text))) {
+          return(sprintf(text$request_waiting, id))
+        }
+      }
+    }
+    # The reviewer can publish and remove the inbox file during this lookup.
+    item <- read_queue_request(queue, id, text)
+  }
   if (is.null(item)) {
     stop(simpleError(text$request_unknown))
   }
@@ -71,46 +85,54 @@ request_status <- function(queue, id, text) {
   )
 }
 
-call_queue_tool <- function(name, arguments, queue, text) {
+call_queue_tool <- function(name, arguments, queue, text, inbox = request_inbox(text)) {
   tryCatch({
     if (is.null(arguments)) arguments <- empty_object()
     if (name %in% c("describe_data", "get_practice_data", "try_code", "request_run")) {
       dataset <- read_dataset(queue, text)
-      if (is.null(dataset)) return(tool_content(text$connected))
+      if (is.null(dataset) && name != "describe_data") return(tool_content(text$connected))
     }
-    required <- switch(name, try_code = "code", request_packages = "packages",
-                       request_run = c("code", "summary", "packages"), get_status = "id", character())
-    check_fields(arguments, required, text)
+    if (!name %in% c("request_run", "request_packages")) {
+      required <- switch(name, try_code = c("title", "code"), get_status = "id", character())
+      check_fields(arguments, required, text)
+    }
     message <- switch(name,
-      describe_data = describe_snapshot(dataset, text),
+      describe_data = {
+        description <- if (is.null(dataset)) text$connected else describe_snapshot(dataset, text)
+        paste(description, text$pick_rule, sep = "\n\n")
+      },
       get_practice_data = practice_snippet(dataset$columns),
       try_code = {
+        title <- check_practice_title(arguments$title, text)
         check_code(arguments$code, text, require_data = FALSE)
-        result <- run_practice(arguments$code, dataset$columns, text)
+        result <- run_practice(arguments$code, dataset$columns, text, title = title)
+        if (isTRUE(result$nested_sandbox)) return(tool_content(result$message, error = TRUE))
         labels <- vapply(result$files, display_label, character(1L))
         files <- if (length(labels)) paste(text$practice_files, paste(labels, collapse = ", ")) else NULL
-        details <- paste(c(text$practice_only, result$message, files, result$output), collapse = "\n")
-        return(tool_content(substr(details, 1L, 20000L), error = !result$ok))
+        saved <- if (result$ok) {
+          if (is.null(result$saved)) text$practice_save_failed else
+            sprintf(text$practice_saved, result$saved$number, result$saved$path)
+        }
+        omitted <- if (result$figures$omitted) sprintf(text$practice_figures_omitted, result$figures$omitted)
+        details <- paste(c(text$practice_only, saved, omitted, result$message, files, result$output), collapse = "\n")
+        response <- tool_content(substr(details, 1L, 20000L), error = !result$ok)
+        response$content <- c(response$content, result$figures$items)
+        return(response)
       },
       request_packages = {
-        packages <- check_packages(arguments$packages, text)
-        if (!length(packages)) argument_error("packages", text)
-        item <- list(type = "packages", packages = as.list(packages))
-        sprintf(text$request_queued, enqueue_request(queue, item, text))
+        item <- validated_request("packages", arguments, NULL, text)
+        sprintf(text$request_queued, submit_request(queue, item, text, inbox))
       },
       request_run = {
-        check_summary(arguments$summary, text)
-        packages <- unique(c(check_packages(arguments$packages, text), check_code(arguments$code, text)))
-        item <- list(type = "run", dataset_id = dataset$id, code = arguments$code,
-                     summary = arguments$summary, packages = as.list(packages))
-        sprintf(text$request_queued, enqueue_request(queue, item, text))
+        item <- validated_request("run", arguments, dataset, text)
+        sprintf(text$request_queued, submit_request(queue, item, text, inbox))
       },
       get_status = {
         id <- arguments$id
         if (!is_json_number(id) || id != trunc(id) || id < 1L || id > .Machine$integer.max) {
           argument_error("id", text)
         }
-        request_status(queue, as.integer(id), text)
+        request_status(queue, as.integer(id), text, inbox)
       }
     )
     tool_content(message)

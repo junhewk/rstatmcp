@@ -106,10 +106,14 @@ check_worker <- function(root) {
 }
 
 check_review <- function(root) {
-  queue <- file.path(root, "queue")
+  storage <- file.path(root, "storage")
+  queue <- file.path(storage, "queue")
+  inbox <- file.path(root, "inbox")
   home <- file.path(root, "review home")
-  path <- file.path(root, "PRIVATE_CSV_PATH.csv")
-  stopifnot(dir.create(home))
+  private_folder <- file.path(root, "PRIVATE_CSV_FOLDER")
+  private_name <- "PRIVATE_CSV_FILENAME.csv"
+  path <- file.path(private_folder, private_name)
+  stopifnot(dir.create(home), dir.create(private_folder))
   size <- 120L
   marker <- "9876543212345"
   values <- as.character(rep(1:10, each = 12L))
@@ -117,19 +121,22 @@ check_review <- function(root) {
   real <- data.frame(score = values, arm = c(rep("PRIVATE_RARE_CATEGORY", 3L), rep("A", 57L), rep("B", 60L)),
                      patient_name = paste0("PRIVATE_ROW_", seq_len(size)))
   write.csv(real, path, row.names = FALSE)
-  prepared <- package_ns$prepare_dataset(package_ns$inspect_data_file(path, text))
-  package_ns$save_dataset(path, prepared, queue, text)
-  dataset_id <- prepared$snapshot$id
+  password <- "synthetic test password"
+  invisible(utils::capture.output(package_ns$add_data_file(queue, text, choose_file = function() path,
+    ask = function(prompt) password, select = function(profiles, id, text) package_ns$prepare_dataset(profiles, id))))
+  dataset <- package_ns$read_dataset(queue, text)
+  dataset_id <- dataset$id
+  stopifnot(!exists(".data_session", envir = package_ns, inherits = FALSE))
 
   wire <- character()
-  tool <- function(name, arguments = NULL) {
+  tool <- function(name, arguments = NULL, text_only = TRUE) {
     request <- list(jsonrpc = "2.0", id = 1L, method = "tools/call",
                     params = list(name = name, arguments = arguments))
     bytes <- charToRaw(enc2utf8(package_ns$encode_json(request)))
-    reply <- package_ns$handle_mcp_line(bytes, text, list(name = "rstatmcp"), queue)
+    reply <- package_ns$handle_mcp_line(bytes, text, list(name = "rstatmcp"), queue, inbox)
     wire <<- c(wire, package_ns$wire_json(reply))
     stopifnot(is.null(reply$error), !isTRUE(reply$result$isError))
-    reply$result$content[[1L]]$text
+    if (text_only) reply$result$content[[1L]]$text else reply$result$content
   }
   request <- function(id, code) {
     reply <- tool("request_run", list(code = code, summary = "\ucd5c\ub313\uac12\uc744 \ucd9c\ub825\ud569\ub2c8\ub2e4.",
@@ -137,11 +144,16 @@ check_review <- function(root) {
     stopifnot(identical(reply, sprintf(text$request_queued, id)))
   }
   status <- function(id) tool("get_status", list(id = id))
+  invisible(tool("describe_data"))
+  invisible(tool("get_practice_data"))
   picks <- 0L
-  choose_file <- function() {
+  ask <- function(prompt) {
+    stopifnot(identical(prompt, text$vault_password))
     picks <<- picks + 1L
-    path
+    password
   }
+  session <- new.env(parent = emptyenv())
+  on.exit(package_ns$clear_review_session(session))
   prompts <- character()
   confirm <- function(prompt, text) {
     prompts <<- c(prompts, prompt)
@@ -150,12 +162,14 @@ check_review <- function(root) {
   perform <- function(id, decision = "run", confirmation = confirm) {
     item <- package_ns$read_queue_request(queue, id, text)
     console <- utils::capture.output(result <- package_ns$review_item(
-      item, decision, queue, home, "linux", text, choose_file, confirmation
+      item, decision, queue, home, "linux", text, ask, confirmation, session
     ))
     list(result = result, console = console)
   }
 
-  code <- 'cat(sprintf("%.0f", max(data$score, na.rm = TRUE)), "\\n")'
+  real_png <- "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg=="
+  code <- paste('cat(sprintf("%.0f", max(data$score, na.rm = TRUE)), "\\n")',
+                sprintf('writeBin(jsonlite::base64_dec("%s"), "real.png")', real_png), sep = "\n")
   request(1L, code)
   stopifnot(identical(status(1L), sprintf(text$request_waiting, 1L)))
   claim <- file.path(dirname(package_ns$result_path(queue, 1L)), ".reviewing")
@@ -176,34 +190,37 @@ check_review <- function(root) {
   )
   writeBin(c(as.raw(c(239, 187, 191)), charToRaw(enc2utf8(history))), log)
 
-  rm("current", envir = package_ns$.data_session)
   stopifnot(identical(perform(1L)$result$state, "later"), identical(prompts, text$review_again),
             dir.exists(claim), identical(status(1L), sprintf(text$request_waiting, 1L)), picks == 0L)
   approved <- perform(1L, confirmation = function(prompt, text) identical(prompt, text$review_again))$result
   prompts <- character()
+  done <- tool("get_status", list(id = 1L), text_only = FALSE)
   stopifnot(identical(approved$state, "done"), picks == 1L,
             !dir.exists(claim), startsWith(approved$output, paste0(old_result, "-retry-")),
             identical(readLines(file.path(old_result, "output.txt")), "previous run"),
-            identical(package_ns$.data_session$current$id, dataset_id),
-            identical(package_ns$.data_session$current$data, prepared$data),
+            identical(session$id, dataset_id),
+            identical(names(session$data), names(dataset$columns)),
             identical(package_ns$read_dataset(queue, text)$id, dataset_id),
-            identical(status(1L), sprintf(text$request_done, 1L)),
+            identical(done, list(list(type = "text", text = sprintf(text$request_done, 1L)))),
+            identical(package_ns$read_file_bytes(file.path(approved$output, "real.png")),
+                      jsonlite::base64_dec(real_png)),
+            !dir.exists(file.path(results, text$practice_folder)),
             any(grepl(marker, readLines(file.path(approved$output, "output.txt")), fixed = TRUE)))
   script <- package_ns$read_json_text(file.path(approved$output, "analysis.R"))
   stopifnot(grepl("reload_data(file.choose(),", script, fixed = TRUE),
-            endsWith(script, paste0(code, "\n")), length(parse(text = script)) == 2L,
+            endsWith(script, paste0(code, "\n")), length(parse(text = script)) == 3L,
             !grepl(marker, script, fixed = TRUE), !grepl(basename(path), script, fixed = TRUE))
 
   request(2L, 'score <- max(data$score, na.rm = TRUE)\nif (score > 1000) stop(sprintf("%.0f", score))')
   failed <- perform(2L)
   stopifnot(identical(failed$result$state, "failed"), failed$result$expression == 2L,
-            marker %in% failed$console, identical(prompts, text$share_error),
+            marker %in% failed$console, identical(prompts, text$share_error), picks == 1L,
             identical(failed$console[[1L]], text$real_failed),
             identical(status(2L), paste(text$real_failed, sprintf(text$expression_failed, 2L),
                                         text$error_not_shared, sep = "\n")))
 
   request(3L, 'if (nrow(data) == 200L) stop("practice error")')
-  rm("current", envir = package_ns$.data_session)
+  package_ns$clear_review_session(session)
   preflight <- perform(3L)$result
   stopifnot(isTRUE(preflight$practice), identical(preflight$state, "failed"), picks == 1L,
             identical(status(3L), paste(text$practice_failed, sprintf(text$expression_failed, 1L),
@@ -235,11 +252,25 @@ check_review <- function(root) {
                                      outcomes$declined, outcomes$done, outcomes$failed)),
             identical(package_ns$audit_row(c("=A1", " +A1", "-A1", "@A1")),
                       "\"'=A1\",\"' +A1\",\"'-A1\",\"'@A1\"\r\n"))
-  files <- list.files(queue, all.files = TRUE, recursive = TRUE, full.names = TRUE)
-  messages <- c(wire, package_ns$utf8_text(bytes), vapply(files, package_ns$read_json_text, character(1L)))
-  for (secret in c(marker, "PRIVATE_ROW_", "PRIVATE_RARE_CATEGORY", "PRIVATE_CSV_PATH")) {
-    stopifnot(!any(grepl(secret, messages, fixed = TRUE, useBytes = TRUE)))
+  waiting <- package_ns$validated_request("run", list(code = "nrow(data)", summary = text$practice_only,
+                                                       packages = list()), dataset, text)
+  inbox_id <- package_ns$enqueue_inbox(queue, waiting, text, inbox)
+  stopifnot(identical(status(inbox_id), sprintf(text$request_waiting, inbox_id)))
+  stored <- list.files(c(storage, inbox), all.files = TRUE, recursive = TRUE, full.names = TRUE)
+  results_files <- list.files(results, all.files = TRUE, recursive = TRUE, full.names = TRUE)
+  for (secret in c(marker, "PRIVATE_ROW_", "PRIVATE_RARE_CATEGORY", password)) {
+    stopifnot(!any(grepl(secret, wire, fixed = TRUE, useBytes = TRUE)),
+              !any(vapply(stored, function(file) {
+                length(grepRaw(secret, package_ns$read_file_bytes(file), fixed = TRUE)) > 0L
+              }, logical(1L))))
   }
+  for (secret in c(basename(private_folder), private_name)) {
+    stopifnot(!any(grepl(secret, wire, fixed = TRUE, useBytes = TRUE)),
+              !any(vapply(c(stored, results_files), function(file) {
+                length(grepRaw(secret, package_ns$read_file_bytes(file), fixed = TRUE)) > 0L
+              }, logical(1L))))
+  }
+  stopifnot(!length(ls(session)), !exists(".data_session", envir = package_ns, inherits = FALSE))
 }
 
 check_linux <- function() {

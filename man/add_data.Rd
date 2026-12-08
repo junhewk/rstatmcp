@@ -10,9 +10,11 @@ columns the AI can see and check the description and practice rows before
 saving.
 }
 \details{
-The CSV path and the selected real data stay in the current R session.
-The local gateway reads the saved description and generates practice data
-from it.
+The original CSV is read to create a password-encrypted local copy.
+The local gateway generates random practice data from the saved column
+description. Choose which analyses to request based on what each
+analysis is designed to show. The password opens the copy when
+\code{\link{review}} needs the real data.
 }
 \value{
 Invisibly returns \code{NULL}.
