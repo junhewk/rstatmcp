@@ -1,16 +1,25 @@
-library(resultgate)
-gate <- asNamespace("resultgate")
-text <- gate$install_text()
-config <- gate$installer_config(text)
-name <- config$name
+# R CMD check sets a relative R_TESTS file that child R processes cannot find.
+Sys.unsetenv("R_TESTS")
 
-quote <- if (.Platform$OS.type == "windows") "'quote'" else "'single' \"double\""
+library(rstatmcp)
+package_ns <- asNamespace("rstatmcp")
+text <- package_ns$install_text()
+current_config <- package_ns$installer_config(text)
+config <- current_config
+name <- config$name
+windows <- config$platform == "win32"
+
+quote <- if (windows) "'quote'" else "'single' \"double\""
 utf8_locale <- isTRUE(l10n_info()[["UTF-8"]])
 directory_name <- if (utf8_locale) "\ud55c\uae00" else "install"
 root <- tempfile(paste0(directory_name, " ", quote, " %2F "))
 stopifnot(dir.create(root))
 root <- normalizePath(root, winslash = "/", mustWork = TRUE)
 config$command <- file.path(root, "R script")
+locale <- if (windows) "" else config$env$LANG
+config$launcher <- package_ns$launcher_source(
+  name, file.path(root, "previous R library"), file.path(root, "previous jsonlite library"), locale
+)
 
 read_bytes <- function(path) readBin(path, "raw", n = file.size(path))
 
@@ -30,13 +39,13 @@ expect_error(connect(), text$app_required)
 expect_error(connect("other"), text$invalid_app)
 
 # Stored ZIP entries preserve arbitrary bytes, including under a UTF-8 name when supported.
-crc <- gate$crc32_bytes(charToRaw("123456789"))
+crc <- package_ns$crc32_bytes(charToRaw("123456789"))
 stopifnot(identical(paste(sprintf("%02x", as.integer(rev(crc))), collapse = ""), "cbf43926"))
 member <- paste0(directory_name, "/data ", quote, ".bin")
 entries <- list("readme.txt" = charToRaw("stored\n"))
 entries[[member]] <- as.raw(0:255)
 archive <- file.path(root, "test.zip")
-writeBin(gate$stored_zip(entries), archive)
+writeBin(package_ns$stored_zip(entries), archive)
 extracted <- file.path(root, "extracted")
 utils::unzip(archive, exdir = extracted, unzip = "internal")
 for (file in names(entries)) {
@@ -44,11 +53,11 @@ for (file in names(entries)) {
 }
 
 # A Claude reinstall updates its version and keeps the same entry point and runtime.
-bundle <- gate$prepare_claude(config, root)
+bundle <- package_ns$prepare_claude(config, root)
 bundle_dir <- file.path(root, "bundle")
 utils::unzip(bundle, exdir = bundle_dir, unzip = "internal")
 manifest_path <- file.path(bundle_dir, "manifest.json")
-manifest <- gate$read_json_file(manifest_path)
+manifest <- package_ns$read_json_file(manifest_path)
 stopifnot(identical(manifest$manifest_version, "0.3"), identical(manifest$name, name),
           identical(manifest$compatibility$platforms, list(config$platform)),
           identical(manifest$server$type, "binary"),
@@ -59,18 +68,18 @@ stopifnot(identical(manifest$manifest_version, "0.3"), identical(manifest$name, 
           identical(manifest$server$mcp_config$env, config$env),
           identical(read_bytes(file.path(bundle_dir, manifest$server$entry_point)),
                     charToRaw(config$launcher)))
-stopifnot(identical(gate$prepare_claude(config, root), bundle))
+stopifnot(identical(package_ns$prepare_claude(config, root), bundle))
 utils::unzip(bundle, exdir = bundle_dir, unzip = "internal", overwrite = TRUE)
-stopifnot(utils::compareVersion(gate$read_json_file(manifest_path)$version, manifest$version) > 0L)
+stopifnot(utils::compareVersion(package_ns$read_json_file(manifest_path)$version, manifest$version) > 0L)
 
 # Create the personal catalog and register a plugin whose data folder is under home.
 home <- file.path(root, "home")
 stopifnot(dir.create(home))
 catalog_path <- file.path(home, ".agents", "plugins", "marketplace.json")
 data_dir <- file.path(home, "R data 'local'", name)
-link <- gate$prepare_chatgpt(config, data_dir, home)
-catalog <- gate$read_json_file(catalog_path)
-if (config$platform != "win32") {
+link <- package_ns$prepare_chatgpt(config, data_dir, home)
+catalog <- package_ns$read_json_file(catalog_path)
+if (!windows) {
   stopifnot(file.mode(catalog_path) == as.octmode("0600"))
 }
 relative <- paste0("./R data 'local'/", name, "/chatgpt/", name)
@@ -78,28 +87,91 @@ stopifnot(identical(catalog$name, "personal"), length(catalog$plugins) == 1L,
           identical(catalog$plugins[[1L]]$name, name),
           identical(catalog$plugins[[1L]]$source, list(source = "local", path = relative)))
 link_prefix <- paste0("codex://plugins/", name, "?marketplacePath=")
-winslash <- if (config$platform == "win32") "\\" else "/"
+winslash <- if (windows) "\\" else "/"
 marketplace_path <- normalizePath(catalog_path, winslash = winslash, mustWork = TRUE)
 stopifnot(startsWith(link, link_prefix), grepl("%252F", link, fixed = TRUE),
           identical(utils::URLdecode(substring(link, nchar(link_prefix) + 1L)), marketplace_path))
 
 plugin_dir <- file.path(home, substring(relative, 3L))
 plugin_manifest <- file.path(plugin_dir, ".codex-plugin", "plugin.json")
-plugin <- gate$read_json_file(plugin_manifest)
-mcp <- gate$read_json_file(file.path(plugin_dir, ".mcp.json"))$mcpServers[[name]]
+plugin <- package_ns$read_json_file(plugin_manifest)
+mcp_path <- file.path(plugin_dir, ".mcp.json")
+mcp_bytes <- read_bytes(mcp_path)
+mcp <- package_ns$read_json_file(mcp_path)$mcpServers[[name]]
+run_dir <- file.path(data_dir, "chatgpt", "run")
+script <- if (windows) "run.cmd" else "run.sh"
+script_path <- file.path(run_dir, script)
+launcher_path <- file.path(run_dir, "launcher.R")
+script_before <- read_bytes(script_path)
+launcher_before <- read_bytes(launcher_path)
+command <- if (windows) "cmd.exe" else "/bin/sh"
+args <- if (windows) list("/d", "/c", script) else list(script)
 stopifnot(identical(plugin$mcpServers, "./.mcp.json"), identical(plugin$skills, "./skills/"),
           identical(plugin$interface, list(displayName = name, shortDescription = text$description,
                                           developerName = config$author$name, category = "Productivity",
                                           defaultPrompt = list(text$default_prompt))),
-          identical(mcp$type, "stdio"), identical(mcp$command, config$command),
-          identical(mcp$args, list("--vanilla", "./launcher.R")), identical(mcp$cwd, "."),
-          identical(mcp$env, config$env), is.numeric(mcp$startup_timeout_sec),
-          identical(read_bytes(file.path(plugin_dir, "launcher.R")), charToRaw(config$launcher)),
+          identical(mcp$type, "stdio"), identical(mcp$command, command), identical(mcp$args, args),
+          identical(mcp$cwd, normalizePath(run_dir, winslash = winslash, mustWork = TRUE)),
+          identical(mcp$env, config$env), mcp$startup_timeout_sec == 10L,
+          identical(launcher_before, charToRaw(config$launcher)),
+          !file.exists(file.path(plugin_dir, "launcher.R")),
           text$instructions %in% readLines(file.path(plugin_dir, "skills", name, "SKILL.md"),
                                           encoding = "UTF-8"))
-stopifnot(identical(gate$prepare_chatgpt(config, data_dir, home), link),
-          identical(gate$read_json_file(catalog_path), catalog),
-          utils::compareVersion(gate$read_json_file(plugin_manifest)$version, plugin$version) > 0L)
+
+# The second connect refreshes R paths while the MCP configuration stays byte-identical.
+stopifnot(identical(package_ns$prepare_chatgpt(current_config, data_dir, home), link),
+          identical(package_ns$read_json_file(catalog_path), catalog),
+          identical(read_bytes(mcp_path), mcp_bytes),
+          !identical(read_bytes(script_path), script_before),
+          !identical(read_bytes(launcher_path), launcher_before),
+          identical(read_bytes(launcher_path), charToRaw(current_config$launcher)),
+          utils::compareVersion(package_ns$read_json_file(plugin_manifest)$version, plugin$version) > 0L)
+
+check_chatgpt_launcher <- function(mcp, root, name) {
+  input <- file.path(root, "work.stdin")
+  output <- file.path(root, "work.stdout")
+  errors <- file.path(root, "work.stderr")
+  request <- paste0('{"jsonrpc":"2.0","id":1,"method":"initialize",',
+                    '"params":{"protocolVersion":"2024-11-05","capabilities":{},',
+                    '"clientInfo":{"name":"installer-test","version":"1.0.0"}}}', "\n")
+  writeBin(charToRaw(request), input)
+  previous <- setwd(mcp$cwd)
+  on.exit(setwd(previous))
+  args <- vapply(mcp$args, shQuote, character(1L), type = "sh")
+  env <- paste0(names(mcp$env), "=", vapply(mcp$env, shQuote, character(1L), type = "sh"))
+  status <- system2(mcp$command, args, env = env, stdin = input, stdout = output,
+                    stderr = errors, timeout = mcp$startup_timeout_sec)
+  if (status != 0L) {
+    stop(paste(readLines(errors, warn = FALSE), collapse = "\n"), call. = FALSE)
+  }
+  response <- package_ns$read_json_file(output)
+  stopifnot(length(readLines(output)) == 1L, file.size(errors) == 0L, response$id == 1L,
+            identical(response$result$protocolVersion, "2024-11-05"),
+            identical(response$result$serverInfo$name, name))
+}
+
+if (!windows) {
+  # Start using the first connect's config and the second connect's launcher.
+  check_chatgpt_launcher(mcp, root, name)
+}
+
+# Inspect the Windows batch file as bytes on any host.
+windows_home <- file.path(root, "windows")
+stopifnot(dir.create(windows_home))
+windows_data <- file.path(windows_home, "data")
+windows_config <- config
+windows_config$platform <- "win32"
+windows_config$env <- package_ns$empty_object()
+windows_config$command <- "C:/Program Files/R \ud55c\uae00 (50% & !)/bin/Rscript.exe"
+windows_config$launcher <- package_ns$launcher_source(name, "C:/R/library", "C:/R/jsonlite", "")
+package_ns$prepare_chatgpt(windows_config, windows_data, windows_home)
+batch_path <- file.path(windows_data, "chatgpt", "run", "run.cmd")
+batch_expected <- paste(c(
+  "@echo off", "setlocal DisableDelayedExpansion", 'set "ERRORLEVEL="', "chcp 65001 >nul",
+  '"C:\\Program Files\\R \ud55c\uae00 (50%% & !)\\bin\\Rscript.exe" --vanilla launcher.R',
+  "exit /b %errorlevel%", ""
+), collapse = "\r\n")
+stopifnot(identical(read_bytes(batch_path), charToRaw(enc2utf8(batch_expected))))
 
 # A similarly prefixed directory outside home uses the fallback. Preserve unknown catalog values.
 shared_home <- file.path(root, "shared")
@@ -113,31 +185,35 @@ existing_json <- paste0(
   '"future":{"points":', large_points, '}} ]}\n'
 )
 writeBin(charToRaw(enc2utf8(existing_json)), shared_path)
-if (config$platform != "win32") {
+if (!windows) {
   stopifnot(Sys.chmod(shared_path, "0640", use_umask = FALSE))
 }
-existing <- gate$read_json_file(shared_path)
+existing <- package_ns$read_json_file(shared_path)
 outside <- paste0(shared_home, "-outside")
-gate$prepare_chatgpt(config, outside, shared_home)
-updated <- gate$read_json_file(shared_path)
-if (config$platform != "win32") {
+package_ns$prepare_chatgpt(config, outside, shared_home)
+updated <- package_ns$read_json_file(shared_path)
+if (!windows) {
   stopifnot(file.mode(shared_path) == as.octmode("0640"))
 }
 fallback <- paste0("./.", name)
+fallback_run_dir <- file.path(shared_home, paste0(".", name, "-run"))
+fallback_mcp <- package_ns$read_json_file(file.path(shared_home, fallback, ".mcp.json"))$mcpServers[[name]]
 stopifnot(!dir.exists(outside), identical(updated$name, existing$name),
           identical(updated$settings, existing$settings), length(updated$plugins) == 2L,
           identical(updated$plugins[[1L]], existing$plugins[[1L]]),
           identical(updated$plugins[[2L]]$source$path, fallback),
+          identical(fallback_mcp$cwd, normalizePath(fallback_run_dir, winslash = winslash, mustWork = TRUE)),
+          file.exists(file.path(fallback_run_dir, script), file.path(fallback_run_dir, "launcher.R")),
           file.exists(file.path(shared_home, fallback, ".codex-plugin", "plugin.json")))
 updated_bytes <- read_bytes(shared_path)
 stopifnot(grepl(large_points, rawToChar(updated_bytes), fixed = TRUE, useBytes = TRUE))
-gate$prepare_chatgpt(config, outside, shared_home)
+package_ns$prepare_chatgpt(config, outside, shared_home)
 stopifnot(identical(read_bytes(shared_path), updated_bytes))
 
 for (invalid in c('{"not valid JSON"', '{"name":"personal","plugins":{}}')) {
   bytes <- charToRaw(invalid)
   writeBin(bytes, shared_path)
-  expect_error(gate$prepare_chatgpt(config, outside, shared_home), text$invalid_catalog, prefix = TRUE)
+  expect_error(package_ns$prepare_chatgpt(config, outside, shared_home), text$invalid_catalog, prefix = TRUE)
   stopifnot(identical(read_bytes(shared_path), bytes))
 }
 
@@ -148,18 +224,18 @@ empty_catalog <- paste0(
 )
 bytes <- charToRaw(empty_catalog)
 writeBin(bytes, shared_path)
-expected <- gate$read_json_file(shared_path)
+expected <- package_ns$read_json_file(shared_path)
 expected$plugins <- list(updated$plugins[[2L]])
 
 # Simulate a valid JSON edit that appends our entry and also changes the catalog's name.
-prepare_with_wrong_edit <- gate$prepare_chatgpt
+prepare_with_wrong_edit <- package_ns$prepare_chatgpt
 environment(prepare_with_wrong_edit) <- list2env(list(
   append_catalog_plugin = function(catalog, entry) {
-    sub('"empty catalog"', '"changed catalog"', gate$append_catalog_plugin(catalog, entry), fixed = TRUE)
+    sub('"empty catalog"', '"changed catalog"', package_ns$append_catalog_plugin(catalog, entry), fixed = TRUE)
   }
-), parent = gate)
+), parent = package_ns)
 expect_error(prepare_with_wrong_edit(config, outside, shared_home), text$invalid_catalog, prefix = TRUE)
 stopifnot(identical(read_bytes(shared_path), bytes))
 
-gate$prepare_chatgpt(config, outside, shared_home)
-stopifnot(identical(gate$read_json_file(shared_path), expected))
+package_ns$prepare_chatgpt(config, outside, shared_home)
+stopifnot(identical(package_ns$read_json_file(shared_path), expected))

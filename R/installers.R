@@ -204,31 +204,67 @@ catalog_has_plugin <- function(catalog, name, relative, path, text) {
   length(matches) > 0L
 }
 
+chatgpt_runner <- function(config) {
+  rscript <- enc2utf8(config$command)
+  if (config$platform == "win32") {
+    filename <- "run.cmd"
+    command <- "cmd.exe"
+    args <- list("/d", "/c", filename)
+    # Replace ASCII bytes without translating the UTF-8 path to the current locale.
+    rscript <- gsub("/", "\\", rscript, fixed = TRUE, useBytes = TRUE)
+    rscript <- gsub("%", "%%", rscript, fixed = TRUE, useBytes = TRUE)
+    Encoding(rscript) <- "UTF-8"
+    script <- paste(c("@echo off", "setlocal DisableDelayedExpansion", 'set "ERRORLEVEL="',
+                      "chcp 65001 >nul", paste0('"', rscript, '" --vanilla launcher.R'),
+                      "exit /b %errorlevel%", ""), collapse = "\r\n")
+  } else {
+    filename <- "run.sh"
+    command <- "/bin/sh"
+    args <- list(filename)
+    script <- paste0("exec ", shQuote(rscript, type = "sh"), " --vanilla launcher.R\n")
+  }
+  list(filename = filename, command = command, args = args,
+       bytes = charToRaw(enc2utf8(script)))
+}
+
 prepare_chatgpt <- function(config, data_dir, home) {
   text <- config$text
   name <- config$name
+  platform <- config$platform
   catalog_path <- file.path(home, ".agents", "plugins", "marketplace.json")
   catalog <- read_catalog(catalog_path, text)
 
   data_dir <- resolve_directory(data_dir)
-  folder <- resolve_directory(file.path(data_dir, "chatgpt", name))
-  relative <- home_relative(folder, home, config$platform)
-  if (is.null(home_relative(data_dir, home, config$platform)) || is.null(relative)) {
+  chatgpt_dir <- file.path(data_dir, "chatgpt")
+  folder <- resolve_directory(file.path(chatgpt_dir, name))
+  run_dir <- file.path(chatgpt_dir, "run")
+  relative <- home_relative(folder, home, platform)
+  if (is.null(home_relative(data_dir, home, platform)) || is.null(relative)) {
     folder <- resolve_directory(file.path(home, paste0(".", name)))
-    relative <- home_relative(folder, home, config$platform)
+    run_dir <- file.path(home, paste0(".", name, "-run"))
+    relative <- home_relative(folder, home, platform)
   }
-  if (is.null(relative)) {
+  run_dir <- resolve_directory(run_dir)
+  if (is.null(relative) || is.null(home_relative(run_dir, home, platform)) ||
+      identical(run_dir, folder) || !is.null(home_relative(run_dir, folder, platform))) {
     stop(text$outside_home, call. = FALSE)
   }
   catalog_has_plugin(catalog, name, relative, catalog_path, text)
+
+  # The cached plugin points to this working directory across R upgrades.
+  ensure_directory(run_dir, text)
+  run_dir <- normalize_directory(run_dir)
+  runner <- chatgpt_runner(config)
+  write_atomic(file.path(run_dir, "launcher.R"), charToRaw(config$launcher), text)
+  write_atomic(file.path(run_dir, runner$filename), runner$bytes, text)
 
   metadata <- file.path(folder, ".codex-plugin")
   skill_dir <- file.path(folder, "skills", name)
   ensure_directory(metadata, text)
   ensure_directory(skill_dir, text)
-  version <- installer_version(metadata, text)
-  server <- list(type = "stdio", command = config$command,
-                 args = c("--vanilla", "./launcher.R"), cwd = ".", env = config$env,
+  version <- installer_version(run_dir, text)
+  server <- list(type = "stdio", command = runner$command, args = runner$args,
+                 cwd = desktop_path(run_dir, platform), env = config$env,
                  startup_timeout_sec = 10L)
   plugin <- list(name = name, version = version, description = text$description,
                  author = config$author, license = "MIT",
@@ -239,7 +275,6 @@ prepare_chatgpt <- function(config, data_dir, home) {
   skill <- paste(c("---", paste("name:", name),
                    "description: Use describe_data to check the local R connection in Work.",
                    "---", "", text$instructions, ""), collapse = "\n")
-  write_atomic(file.path(folder, "launcher.R"), charToRaw(config$launcher), text)
   write_json_file(file.path(folder, ".mcp.json"),
                   list(mcpServers = structure(list(server), names = name)), text)
   write_atomic(file.path(skill_dir, "SKILL.md"), charToRaw(enc2utf8(skill)), text)
@@ -263,13 +298,13 @@ prepare_chatgpt <- function(config, data_dir, home) {
     }
     ensure_directory(dirname(catalog_path), text)
     mode <- NULL
-    if (config$platform != "win32") {
+    if (platform != "win32") {
       mode <- if (file.exists(catalog_path)) file.mode(catalog_path) else "0600"
     }
     write_atomic(catalog_path, charToRaw(enc2utf8(json)), text, mode = mode)
   }
 
-  marketplace_path <- desktop_path(catalog_path, config$platform)
+  marketplace_path <- desktop_path(catalog_path, platform)
   paste0("codex://plugins/", name, "?marketplacePath=",
          utils::URLencode(enc2utf8(marketplace_path), reserved = TRUE, repeated = TRUE))
 }

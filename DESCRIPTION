@@ -1,7 +1,7 @@
-Package: resultgate
+Package: rstatmcp
 Type: Package
 Title: Check a Local R Connection from Desktop AI Apps
-Version: 0.0.1
+Version: 0.0.2
 Authors@R: person("Junhewk", "Kim", role = c("aut", "cre"),
     email = "junhewk.kim@gmail.com")
 Description: Prepares local desktop app installers and checks the connection

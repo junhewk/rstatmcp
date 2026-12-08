@@ -1,7 +1,7 @@
-library(resultgate)
-gate <- asNamespace("resultgate")
-text <- gate$install_text()
-config <- gate$installer_config(text)
+library(rstatmcp)
+package_ns <- asNamespace("rstatmcp")
+text <- package_ns$install_text()
+config <- package_ns$installer_config(text)
 
 request <- function(id, method, params) {
   message <- list(jsonrpc = "2.0", method = method)
@@ -11,11 +11,11 @@ request <- function(id, method, params) {
   if (!missing(params)) {
     message <- c(message, list(params = params))
   }
-  gate$encode_json(message)
+  package_ns$encode_json(message)
 }
 
 initialize <- function(id, version) {
-  request(id, "initialize", list(protocolVersion = version, capabilities = gate$empty_object(),
+  request(id, "initialize", list(protocolVersion = version, capabilities = package_ns$empty_object(),
                                  clientInfo = list(name = "install-test", version = "1.0.0")))
 }
 
@@ -64,7 +64,7 @@ check_server <- function() {
   package_lib <- file.path(root, "R package library")
   jsonlite_lib <- file.path(root, "JSON library")
   stopifnot(dir.create(package_lib, recursive = TRUE), dir.create(jsonlite_lib))
-  stopifnot(file.copy(getNamespaceInfo(gate, "path"), package_lib, recursive = TRUE),
+  stopifnot(file.copy(getNamespaceInfo(package_ns, "path"), package_lib, recursive = TRUE),
             file.copy(getNamespaceInfo(asNamespace("jsonlite"), "path"), jsonlite_lib,
                       recursive = TRUE))
 
@@ -81,7 +81,7 @@ check_server <- function() {
 
   locale <- if (config$platform == "win32") "" else config$env$LANG
   script <- file.path(root, "launcher.R")
-  launcher <- gate$launcher_source(config$name, package_lib, jsonlite_lib, locale)
+  launcher <- package_ns$launcher_source(config$name, package_lib, jsonlite_lib, locale)
   stopifnot(all(as.integer(charToRaw(launcher)) < 128L))
   env_check <- 'stopifnot(all(is.na(Sys.getenv(c("LANG", "LC_ALL"), unset = NA_character_))))\n'
   writeBin(charToRaw(paste0(env_check, launcher)), script)
@@ -94,7 +94,7 @@ check_server <- function() {
     request(2L, "tools/list"),
     request(3L, "prompts/list"),
     request(4L, "resources/list"),
-    request(5L, "tools/call", list(name = "describe_data", arguments = gate$empty_object()))
+    request(5L, "tools/call", list(name = "describe_data", arguments = package_ns$empty_object()))
   )
   bad <- c("", " \t\r", "{broken", "[]", paste0("[", request(1L, "ping"), "]"), "true", "null",
            request(NULL, "ping"), request(method = "ping"), request(1.5, "ping"),
@@ -141,14 +141,14 @@ check_server <- function() {
             identical(vapply(first, function(reply) as.integer(reply$id), integer(1)), 1:5))
   hello <- first[[1L]]$result
   stopifnot(identical(hello$protocolVersion, "2024-11-05"),
-            identical(hello$capabilities$tools, gate$empty_object()),
+            identical(hello$capabilities$tools, package_ns$empty_object()),
             identical(hello$serverInfo$name, config$name),
             identical(hello$instructions, text$instructions),
             first[[3L]]$error$code == -32601L, first[[4L]]$error$code == -32601L)
   listed <- first[[2L]]$result$tools
   stopifnot(length(listed) == 1L, identical(listed[[1L]]$name, "describe_data"),
             isTRUE(listed[[1L]]$annotations$readOnlyHint),
-            identical(listed[[1L]]$inputSchema$properties, gate$empty_object()))
+            identical(listed[[1L]]$inputSchema$properties, package_ns$empty_object()))
   content <- first[[5L]]$result$content
   stopifnot(identical(content, list(list(type = "text", text = text$example))))
 
@@ -168,7 +168,7 @@ check_server <- function() {
     grepl(paste0('"id":', large_ids[[index]], "[,}]"), lines[[large_indices[[index]]]])
   }, logical(1L))), replies[[tail(large_indices, 1L)]]$error$code == -32601L)
   pong <- replies[[length(replies)]]
-  stopifnot(identical(pong$id, unicode_id), identical(pong$result, gate$empty_object()))
+  stopifnot(identical(pong$id, unicode_id), identical(pong$result, package_ns$empty_object()))
 
   # Unix FIFOs let the test hold the child's stdin open until it receives a reply.
   if (.Platform$OS.type != "windows" && nzchar(Sys.which("mkfifo"))) {
@@ -177,18 +177,18 @@ check_server <- function() {
 
   missing <- file.path(root, "missing library")
   broken_script <- file.path(root, "broken.R")
-  writeBin(charToRaw(gate$launcher_source(config$name, missing, missing, locale)), broken_script)
+  writeBin(charToRaw(package_ns$launcher_source(config$name, missing, missing, locale)), broken_script)
   status <- system2(config$command, c("--vanilla", shQuote(broken_script)),
                     stdin = input, stdout = output, stderr = errors, timeout = 20L)
   stopifnot(status != 0L, file.size(output) == 0L, length(readLines(errors)) == 1L)
 }
 
 check_handler_output <- function() {
-  handle <- gate$handle_mcp_line
+  handle <- package_ns$handle_mcp_line
   environment(handle) <- list2env(list(dispatch_mcp = function(request, text, server_info) {
     cat("Printed by the handler\n")
-    list(jsonrpc = "2.0", id = request$id, result = gate$empty_object())
-  }), parent = gate)
+    list(jsonrpc = "2.0", id = request$id, result = package_ns$empty_object())
+  }), parent = package_ns)
   printed <- utils::capture.output(reply <- handle(charToRaw(request(1L, "ping")), text, list()))
   stopifnot(length(printed) == 0L, reply$id == 1L)
 }
