@@ -39,8 +39,7 @@ request_status <- function(queue, id, text) {
   if (is.null(item)) stop(simpleError(text$request_unknown))
   result <- read_queue_result(queue, id, text)
   if (is.null(result)) {
-    if (item$type == "obsolete" ||
-        (item$type == "run" && !identical(item$dataset_id, read_dataset(queue, text)$id))) {
+    if (item$type == "run" && !identical(item$dataset_id, read_dataset(queue, text)$id)) {
       return(sprintf(text$request_failed, id))
     }
     return(sprintf(text$request_waiting, id))
@@ -96,6 +95,7 @@ call_session_tool <- function(name, arguments, queue, home, text, deadline = Inf
         omitted <- if (result$figures$omitted) sprintf(text$practice_figures_omitted, result$figures$omitted)
         response <- tool_content(paste(c(result$output, omitted), collapse = "\n"), error = !result$ok)
         response$content <- c(response$content, result$figures$items)
+        response[["_meta"]] <- list(practiceNumber = result$number)
         response
       },
       request_packages = {

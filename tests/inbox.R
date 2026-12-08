@@ -122,35 +122,62 @@ check_relay <- function() {
 
 check_relay()
 
-check_attachment <- function() {
-  root <- tempfile("attachment-test-")
-  stopifnot(dir.create(root))
-  inbox <- file.path(root, "exchange")
-  queue <- file.path(root, "queue")
-  attach <- package_ns$.onAttach
-  environment(attach) <- list2env(list(
-    interactive = function() TRUE,
-    queue_directory = function() queue,
-    request_inbox = function(text) inbox,
-    os_home = function(config) root
-  ), parent = package_ns)
+check_saving <- function() {
+  home <- tempfile("save-session-")
+  stopifnot(dir.create(home))
   on.exit({
     package_ns$stop_listener()
-    unlink(root, recursive = TRUE)
+    unlink(home, recursive = TRUE)
   })
-  messages <- character()
-  withCallingHandlers(attach("", "rstatmcp"), packageStartupMessage = function(message) {
-    messages <<- c(messages, conditionMessage(message))
-    invokeRestart("muffleMessage")
-  })
-  stopifnot(length(messages) == 2L)
-  if (isTRUE(l10n_info()[["UTF-8"]])) {
-    stopifnot(identical(trimws(messages), c(text$session_ready, text$choose_data)))
+  home <- package_ns$normalize_directory(home)
+  inbox <- file.path(home, "exchange")
+  queue <- file.path(home, "temporary", "queue")
+  data_dir <- file.path(home, "persistent")
+  for (folder in c("queue", "vault", "claude", "chatgpt/run")) {
+    path <- file.path(data_dir, folder, "old")
+    stopifnot(dir.create(dirname(path), recursive = TRUE))
+    writeLines(folder, path)
   }
+  script <- if (.Platform$OS.type == "windows") "run.cmd" else "run.sh"
+  runner <- file.path(data_dir, "chatgpt", "run")
+  writeLines("old script", file.path(runner, script))
+  writeLines("old launcher", file.path(runner, "launcher.R"))
+  original <- file.path(home, "original.csv")
+  write.csv(data.frame(score = rep(1:10, each = 20L)), original, row.names = FALSE)
+  save <- FALSE
+  add <- add_data
+  environment(add) <- list2env(list(
+    interactive = function() TRUE,
+    queue_directory = function() queue,
+    add_data_file = function(queue, text) package_ns$add_data_file(queue, text,
+      choose_file = function() if (save) original,
+      ask = function(prompt) "test password",
+      select = function(profiles, id, text) package_ns$prepare_dataset(profiles, id)),
+    complete_data_session = function(queue, text) {
+      package_ns$complete_data_session(queue, text, data_dir, inbox, home)
+    }
+  ), parent = package_ns)
+  stopifnot(!exists(".onAttach", envir = package_ns, inherits = FALSE),
+            length(utils::capture.output(add())) == 0L,
+            is.null(package_ns$.live_state$session), !dir.exists(inbox),
+            dir.exists(file.path(data_dir, "queue")), file.exists(file.path(data_dir, "vault", "old")),
+            identical(readLines(file.path(runner, script)), "old script"))
+  save <- TRUE
+  messages <- utils::capture.output(add())
+  stopifnot(!is.null(package_ns$.live_state$session), file.exists(package_ns$vault_path(queue)),
+            !any(file.exists(file.path(data_dir, c("queue", "vault")))),
+            identical(readLines(file.path(data_dir, "claude", "old")), "claude"),
+            identical(readLines(file.path(runner, "old")), "chatgpt/run"),
+            !identical(readLines(file.path(runner, script), warn = FALSE), "old script"),
+            !identical(readLines(file.path(runner, "launcher.R")), "old launcher"))
+  if (isTRUE(l10n_info()[["UTF-8"]])) stopifnot(tail(messages, 1L) == text$session_ready)
+  old <- package_ns$.live_state$session
   result <- package_ns$relay_call("describe_data", NULL, inbox, text,
     sleep = function(delay) later::run_now(timeoutSecs = 1))
-  stopifnot(!isTRUE(result$isError), identical(result$content[[1L]]$text,
-    paste(text$connected, text$practice_rule, text$pick_rule, sep = "\n\n")))
+  stopifnot(!isTRUE(result$isError), grepl("score", result$content[[1L]]$text, fixed = TRUE))
+  invisible(utils::capture.output(add()))
+  stopifnot(identical(package_ns$.live_state$session$token, old$token))
+
   replacement <- package_ns$register_live_session(inbox, text)
   previous <- utils::capture.output(invisible(later::run_now(timeoutSecs = 1)))
   stopifnot(is.null(package_ns$.live_state$session), file.exists(replacement$marker),
@@ -158,4 +185,4 @@ check_attachment <- function() {
   if (isTRUE(l10n_info()[["UTF-8"]])) stopifnot(identical(previous, text$session_replaced))
 }
 
-check_attachment()
+check_saving()

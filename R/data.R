@@ -367,7 +367,7 @@ choose_columns <- function(profiles, id, text) {
 }
 
 add_data_file <- function(queue, text, choose_file = file.choose, ask = openssl::askpass,
-                          confirm = confirm_review, select = choose_columns) {
+                          select = choose_columns) {
   on.exit({
     rm(list = intersect(c("bytes", "password", "checked", "profiles"), ls()), envir = environment())
     invisible(gc())
@@ -376,20 +376,13 @@ add_data_file <- function(queue, text, choose_file = file.choose, ask = openssl:
   if (is.null(path)) return(invisible(NULL))
   warn_data_location(path, text)
   cat(text$vault_reason, "\n", sep = "")
-  previous_id <- read_dataset(queue, text)$id
-  replacing <- file.exists(vault_path(queue))
-  if (replacing && !isTRUE(confirm(text$vault_replace, text))) return(invisible(NULL))
   password <- new_vault_password(text, ask)
   if (is.null(password)) return(invisible(NULL))
 
   bytes <- tryCatch(suppressWarnings(read_file_bytes(path)), error = function(error) stop(simpleError(text$csv_unreadable)))
   id <- basename(tempfile("dataset-"))
-  stage <- tempfile("rstatmcp-vault-")
-  on.exit(unlink(stage, expand = FALSE), add = TRUE)
   encrypted <- tryCatch(encrypt_vault(bytes, basename(path), id, password, text),
                         error = function(error) vault_error(text))
-  write_atomic(stage, encrypted, text, mode = private_file_mode())
-  encrypted <- read_file_bytes(stage)
   checked <- decrypt_vault(vault_parts(encrypted, id, text), password, text)
   if (!identical(checked$bytes, bytes) || !identical(checked$name, enc2utf8(basename(path)))) vault_error(text)
   rm(checked, password)
@@ -399,10 +392,10 @@ add_data_file <- function(queue, text, choose_file = file.choose, ask = openssl:
   if (is.null(dataset)) return(invisible(NULL))
   rm(profiles)
   if (!identical(dataset$id, id)) stop(simpleError(text$dataset_changed))
-  save_vault(queue, encrypted, dataset, previous_id, replacing, text)
+  save_vault(queue, encrypted, dataset, text)
   invisible(gc())
   cat(text$vault_done, "\n", sep = "")
-  invisible(NULL)
+  invisible(TRUE)
 }
 
 add_data <- function() {
@@ -410,5 +403,7 @@ add_data <- function() {
   if (!interactive()) stop(text$data_interactive, call. = FALSE)
   resume <- pause_listener()
   on.exit(resume())
-  add_data_file(queue_directory(), text)
+  queue <- queue_directory()
+  if (isTRUE(add_data_file(queue, text))) complete_data_session(queue, text)
+  invisible(NULL)
 }

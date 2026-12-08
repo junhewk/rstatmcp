@@ -23,7 +23,9 @@ reviewing requests in this call.
 
 The real run saves its output, plots, and a rerunnable script under
 \file{rstatmcp-results} in the operating system's home folder. The
-console shows the output. The RStudio Viewer or a browser shows the
+number in a dated result folder is the next available number for that
+day and is recorded in the log. Request numbers start at 1 in each R
+session. The console shows the output. The RStudio Viewer or a browser shows the
 PNG figures. The AI receives only the request status. macOS uses a
 sandbox for the real run. Windows and Linux show an unsandboxed-run
 notice before approval.

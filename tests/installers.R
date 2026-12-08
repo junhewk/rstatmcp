@@ -118,6 +118,20 @@ stopifnot(identical(plugin$mcpServers, "./.mcp.json"), identical(plugin$skills, 
           text$skill_instructions %in% readLines(file.path(plugin_dir, "skills", name, "SKILL.md"),
                                                 encoding = "UTF-8"))
 
+manifest_before <- read_bytes(plugin_manifest)
+package_ns$refresh_chatgpt_runner(data_dir, home, text)
+stopifnot(identical(read_bytes(launcher_path), charToRaw(current_config$launcher)),
+          identical(read_bytes(script_path), package_ns$chatgpt_runner(current_config)$bytes),
+          identical(read_bytes(mcp_path), mcp_bytes), identical(read_bytes(plugin_manifest), manifest_before))
+usage <- package_ns$chatgpt_runner(current_config)$usage
+stopifnot(all(usage %in% readLines(file.path(plugin_dir, "skills", name, "SKILL.md"), encoding = "UTF-8")),
+          all(paste(if (windows) "rem" else "#", usage) %in% readLines(script_path, encoding = "UTF-8")))
+stamp <- Sys.time() - 600
+stopifnot(Sys.setFileTime(c(launcher_path, script_path), stamp))
+unchanged <- file.mtime(c(launcher_path, script_path))
+package_ns$refresh_chatgpt_runner(data_dir, home, text)
+stopifnot(identical(file.mtime(c(launcher_path, script_path)), unchanged))
+
 # The second connect refreshes R paths while the MCP configuration stays byte-identical.
 stopifnot(identical(package_ns$prepare_chatgpt(current_config, data_dir, home), link),
           identical(package_ns$read_json_file(catalog_path), catalog),
@@ -167,8 +181,10 @@ windows_config$launcher <- package_ns$launcher_source(name, "C:/R/library", "C:/
 package_ns$prepare_chatgpt(windows_config, windows_data, windows_home)
 batch_path <- file.path(windows_data, "chatgpt", "run", "run.cmd")
 batch_expected <- paste(c(
-  "@echo off", "setlocal DisableDelayedExpansion", 'set "ERRORLEVEL="', "chcp 65001 >nul",
-  '"C:\\Program Files\\R \ud55c\uae00 (50%% & !)\\bin\\Rscript.exe" --vanilla launcher.R',
+  "@echo off", "rem Without arguments, serves MCP over stdio.",
+  paste("rem", package_ns$command_usage('"path\\to\\run.cmd"')),
+  "setlocal DisableDelayedExpansion", 'set "ERRORLEVEL="', "chcp 65001 >nul",
+  '"C:\\Program Files\\R \ud55c\uae00 (50%% & !)\\bin\\Rscript.exe" --vanilla "%~dp0launcher.R" %*',
   "exit /b %errorlevel%", ""
 ), collapse = "\r\n")
 stopifnot(identical(read_bytes(batch_path), charToRaw(enc2utf8(batch_expected))))
@@ -207,6 +223,10 @@ stopifnot(!dir.exists(outside), identical(updated$name, existing$name),
           file.exists(file.path(shared_home, fallback, ".codex-plugin", "plugin.json")))
 updated_bytes <- read_bytes(shared_path)
 stopifnot(grepl(large_points, rawToChar(updated_bytes), fixed = TRUE, useBytes = TRUE))
+package_ns$refresh_chatgpt_runner(outside, shared_home, text)
+stopifnot(!dir.exists(outside), identical(read_bytes(shared_path), updated_bytes),
+          identical(read_bytes(file.path(fallback_run_dir, script)),
+                    package_ns$chatgpt_runner(current_config)$bytes))
 package_ns$prepare_chatgpt(config, outside, shared_home)
 stopifnot(identical(read_bytes(shared_path), updated_bytes))
 

@@ -176,12 +176,6 @@ check_review <- function(root) {
                         substr(real_png, 1L, 40L), substring(real_png, 41L)), sep = "\n")
   request(1L, code)
   stopifnot(identical(status(1L), sprintf(text$request_waiting, 1L)))
-  claim <- file.path(dirname(package_ns$result_path(queue, 1L)), ".reviewing")
-  running <- file.path(claim, as.character(Sys.getpid()))
-  stopifnot(dir.create(running, recursive = TRUE))
-  busy <- perform(1L)
-  stopifnot(is.null(busy$result), identical(busy$console, text$review_in_progress), !length(prompts))
-  unlink(running, recursive = TRUE)
 
   results <- file.path(home, "rstatmcp-results")
   old_result <- file.path(results, paste0(Sys.Date(), "_1"))
@@ -194,13 +188,10 @@ check_review <- function(root) {
   )
   writeBin(c(as.raw(c(239, 187, 191)), charToRaw(enc2utf8(history))), log)
 
-  stopifnot(identical(perform(1L)$result$state, "later"), identical(prompts, text$review_again),
-            dir.exists(claim), identical(status(1L), sprintf(text$request_waiting, 1L)), picks == 0L)
-  approved <- perform(1L, confirmation = function(prompt, text) identical(prompt, text$review_again))$result
-  prompts <- character()
+  approved <- perform(1L)$result
   done <- tool("get_status", list(id = 1L), text_only = FALSE)
   stopifnot(identical(approved$state, "done"), picks == 1L,
-            !dir.exists(claim), startsWith(approved$output, paste0(old_result, "-retry-")),
+            approved$number == 2L, identical(basename(approved$output), paste0(Sys.Date(), "_02")),
             identical(readLines(file.path(old_result, "output.txt")), "previous run"),
             identical(session$id, dataset_id),
             identical(names(session$data), names(dataset$columns)),
@@ -224,7 +215,8 @@ check_review <- function(root) {
 
   request(2L, 'score <- max(data$score, na.rm = TRUE)\nif (score > 1000) stop(sprintf("%.0f", score))')
   failed <- perform(2L)
-  stopifnot(identical(failed$result$state, "failed"),
+  stopifnot(identical(failed$result$state, "failed"), failed$result$number == 3L,
+            identical(basename(failed$result$output), paste0(Sys.Date(), "_03")),
             marker %in% failed$console, !length(prompts), picks == 1L,
             identical(failed$console[[1L]], text$real_failed),
             identical(status(2L), sprintf(text$request_failed, 2L)),
@@ -269,9 +261,9 @@ check_review <- function(root) {
   rows <- read.csv(text = package_ns$utf8_text(bytes[-(1:3)]), encoding = "UTF-8", check.names = FALSE)
   outcomes <- text$log_outcomes
   stopifnot(identical(names(rows), unlist(text$log_headings)),
-            identical(rows[[2L]], c(99L, 1L, 1:5)),
-            identical(rows[[4L]], c(text$decline, text$later, rep(text$run, 2L), text$decline, rep(text$run, 2L))),
-            identical(rows[[5L]], c(outcomes$declined, outcomes$waiting, outcomes$done, outcomes$failed,
+            identical(rows[[2L]], c(99L, 2L, 3L, 3L, 4L, 5L)),
+            identical(rows[[4L]], c(text$decline, rep(text$run, 2L), text$decline, rep(text$run, 2L))),
+            identical(rows[[5L]], c(outcomes$declined, outcomes$done, outcomes$failed,
                                      outcomes$declined, outcomes$done, outcomes$failed)),
             identical(package_ns$audit_row(c("=A1", " +A1", "-A1", "@A1")),
                       "\"'=A1\",\"' +A1\",\"'-A1\",\"'@A1\"\r\n"))

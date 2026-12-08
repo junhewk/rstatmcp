@@ -19,4 +19,9 @@ if (is.null(server)) {
   writeLines(paste("Could not load", package_name, "or jsonlite. Run connect() again in R."), stderr())
   quit(save = "no", status = 1L, runLast = FALSE)
 }
+arguments <- commandArgs(trailingOnly = TRUE)
+if (length(arguments)) {
+  run <- get("run_command", envir = environment(server), inherits = FALSE)
+  quit(save = "no", status = run(arguments), runLast = FALSE)
+}
 server()

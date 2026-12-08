@@ -52,6 +52,28 @@ analysis_script <- function(code, columns, text) {
 
 results_directory <- function(home) file.path(home, "rstatmcp-results")
 
+create_result_folder <- function(home, text, date = Sys.Date()) {
+  root <- results_directory(home)
+  ensure_directory(root, text)
+  prefix <- paste0(date, "_")
+  # Include the unpadded and retry names written by earlier versions.
+  entries <- list.files(root, pattern = paste0("^", prefix, "[0-9]+($|-retry-)"))
+  used <- suppressWarnings(as.integer(sub("-retry-.*$", "", substring(entries, nchar(prefix) + 1L))))
+  number <- 1L
+  repeat {
+    if (!number %in% used) {
+      path <- file.path(root, sprintf("%s%02d", prefix, number))
+      if (dir.create(path, showWarnings = FALSE, mode = "0700")) {
+        return(list(number = number, output = path))
+      }
+      if (!file.exists(path) && !isTRUE(nzchar(Sys.readlink(path), keepNA = TRUE))) break
+    }
+    if (number == .Machine$integer.max) break
+    number <- number + 1L
+  }
+  stop(simpleError(text$result_folder_failed))
+}
+
 review_run_failure <- function(result, text) {
   result <- tryCatch(result,
                      error = function(error) list(message = conditionMessage(error)),
@@ -61,7 +83,7 @@ review_run_failure <- function(result, text) {
   }
 }
 
-run_review_item <- function(item, queue, home, platform, text, ask, confirm, session, retry = FALSE) {
+run_review_item <- function(item, queue, home, platform, text, ask, confirm, session) {
   packages <- check_packages(item$packages, text)
   if (item$type == "packages") {
     if (!prepare_packages(packages, text, confirm)) return(list(state = "later"))
@@ -76,34 +98,22 @@ run_review_item <- function(item, queue, home, platform, text, ask, confirm, ses
   packages <- unique(c(packages, check_code(item$code, text)))
   if (!prepare_packages(packages, text, confirm)) return(list(state = "later"))
 
-  if (!identical(read_dataset(queue, text)$id, dataset$id)) {
-    stop(simpleError(text$dataset_changed))
-  }
   data <- review_vault_data(queue, dataset, session, text, ask)
   if (is.null(data)) return(list(state = "later"))
-  if (!identical(read_dataset(queue, text)$id, dataset$id)) {
-    stop(simpleError(text$dataset_changed))
-  }
-
-  root <- results_directory(home)
-  ensure_directory(root, text)
-  output <- file.path(root, paste0(as.character(Sys.Date()), "_", item$id))
-  if (retry && file.exists(output)) {
-    output <- tempfile(paste0(basename(output), "-retry-"), tmpdir = root)
-  }
-  if (!dir.create(output, showWarnings = FALSE, mode = "0700")) {
-    stop(simpleError(text$result_folder_failed))
-  }
+  time <- Sys.time()
+  folder <- create_result_folder(home, text, as.Date(time, tz = ""))
+  folder$time <- time
+  output <- folder$output
   failure <- review_run_failure(run_worker(item$code, data, output, text, platform, home,
                                           allow_unsandboxed = TRUE), text)
-  if (!is.null(failure)) return(c(failure, list(output = output)))
+  if (!is.null(failure)) return(c(failure, folder))
   failure <- review_run_failure({
     script <- analysis_script(item$code, dataset$columns, text)
     write_atomic(file.path(output, "analysis.R"), charToRaw(enc2utf8(script)), text)
     list(ok = TRUE)
   }, text)
-  if (!is.null(failure)) return(c(failure, list(output = output)))
-  list(state = "done", output = output)
+  if (!is.null(failure)) return(c(failure, folder))
+  c(list(state = "done"), folder)
 }
 
 audit_row <- function(values) {
@@ -113,66 +123,41 @@ audit_row <- function(values) {
   paste0(paste0('"', gsub('"', '""', values, fixed = TRUE), '"', collapse = ","), "\r\n")
 }
 
-log_review <- function(queue, home, item, decision, outcome, text) {
-  directory <- file.path(queue, "requests")
-  owner <- acquire_writer(directory, text)
-  on.exit(if (dir.exists(owner)) retire_writer(directory, basename(owner)))
+log_review <- function(home, item, decision, outcome, text, number = item$id, time = Sys.time()) {
   root <- results_directory(home)
   ensure_directory(root, text)
   log <- file.path(root, text$log_filename)
-  bytes <- if (file.exists(log)) read_file_bytes(log) else raw()
   decisions <- c(run = text$run, decline = text$decline, later = text$later)
   outcomes <- unlist(text$log_outcomes)
   bom <- as.raw(c(239, 187, 191))
   header <- c(bom, charToRaw(enc2utf8(audit_row(unlist(text$log_headings)))))
   old_header <- c(bom, charToRaw(audit_row(c("time", "number", "summary", "decision", "outcome"))))
-  if (length(bytes) >= length(old_header) && identical(bytes[seq_along(old_header)], old_header)) {
+  mode <- private_file_mode()
+  if (!file.exists(log)) {
+    staged <- tempfile(tmpdir = root)
+    on.exit(unlink(staged, expand = FALSE))
+    write_atomic(staged, header, text, mode = mode)
+    # Publish one header even if two sessions start a new log together.
+    if (!suppressWarnings(file.link(staged, log)) && !file.exists(log)) {
+      write_atomic(log, header, text, mode = mode)
+    }
+  }
+  start <- readBin(log, "raw", n = length(old_header))
+  if (identical(start, old_header)) {
+    bytes <- read_file_bytes(log)
     history <- utils::read.csv(text = utf8_text(bytes[-(1:3)]), encoding = "UTF-8",
                                check.names = FALSE, colClasses = "character", na.strings = NULL)
     history$decision <- unname(c(decisions, view = text$view_code)[history$decision])
     history$outcome <- unname(outcomes[history$outcome])
     bytes <- c(header, charToRaw(enc2utf8(paste0(apply(history, 1L, audit_row), collapse = ""))))
+    write_atomic(log, bytes, text, mode = mode)
   }
-  if (!length(bytes)) bytes <- header
   summary <- if (item$type == "run") item$summary else text$packages_summary
-  row <- audit_row(c(format(Sys.time(), "%Y-%m-%d %H:%M:%S %z"), item$id, summary,
+  row <- audit_row(c(format(time, "%Y-%m-%d %H:%M:%S %z"), number, summary,
                      decisions[[decision]], outcomes[[outcome]]))
-  mode <- if (.Platform$OS.type == "windows") NULL else "0600"
-  write_atomic(log, c(bytes, charToRaw(enc2utf8(row))), text, mode = mode)
-}
-
-review_owner <- function(claim) {
-  if (!dir.exists(claim)) return(NULL)
-  entries <- list.files(claim, pattern = "^[1-9][0-9]*$")
-  if (length(entries) == 1L) suppressWarnings(as.integer(entries)) else NA_integer_
-}
-
-review_active <- function(pid) {
-  if (is.null(pid) || is.na(pid)) return(FALSE)
-  if (pid == Sys.getpid()) return(TRUE)
-  if (.Platform$OS.type == "windows") {
-    tasklist <- file.path(Sys.getenv("SystemRoot", "C:/Windows"), "System32", "tasklist.exe")
-    args <- c("/FI", shQuote(paste("PID eq", pid), type = "cmd"), "/FO", "CSV", "/NH")
-    processes <- tryCatch(suppressWarnings(system2(tasklist, args, stdout = TRUE, stderr = FALSE, timeout = 3L)),
-                          error = function(error) character())
-    return(any(grepl(paste0('^"[^"]*","', pid, '",'), processes, useBytes = TRUE)))
-  }
-  isTRUE(suppressWarnings(tools::pskill(pid, signal = 0L)))
-}
-
-claim_review <- function(path, claim, previous, queue, text) {
-  directory <- file.path(queue, "requests")
-  owner <- acquire_writer(directory, text)
-  on.exit(if (dir.exists(owner)) retire_writer(directory, basename(owner)))
-  if (file.exists(path) || !identical(review_owner(claim), previous)) return(NULL)
-  if (!is.null(previous)) unlink(claim, recursive = TRUE, expand = FALSE)
-  if (!dir.create(claim, mode = "0700", showWarnings = FALSE)) return(NULL)
-  marker <- file.path(claim, as.character(Sys.getpid()))
-  if (!dir.create(marker, mode = "0700", showWarnings = FALSE)) {
-    unlink(claim, recursive = TRUE, expand = FALSE)
-    stop(simpleError(text$queue_write_failed))
-  }
-  marker
+  stream <- file(log, "ab")
+  on.exit(close(stream), add = TRUE)
+  writeBin(c(if (!length(start)) header, charToRaw(enc2utf8(row))), stream)
 }
 
 review_item <- function(item, decision, queue, home, platform, text, ask = openssl::askpass,
@@ -183,25 +168,10 @@ review_item <- function(item, decision, queue, home, platform, text, ask = opens
   }
   path <- result_path(queue, item$id)
   if (file.exists(path)) return(invisible(NULL))
-  claim <- file.path(dirname(path), ".reviewing")
-  previous <- review_owner(claim)
-  retry <- !is.null(previous)
-  if (review_active(previous)) {
-    cat(text$review_in_progress, "\n", sep = "")
-    return(invisible(NULL))
-  }
-  if (retry && decision == "run" && !isTRUE(confirm(text$review_again, text))) {
-    log_review(queue, home, item, "later", "waiting", text)
-    return(invisible(list(state = "later")))
-  }
-  marker <- claim_review(path, claim, previous, queue, text)
-  if (is.null(marker)) return(invisible(NULL))
-  on.exit(if (dir.exists(marker)) unlink(claim, recursive = TRUE, expand = FALSE), add = TRUE)
-
   result <- if (decision == "decline") {
     list(state = "declined")
   } else {
-    tryCatch(run_review_item(item, queue, home, platform, text, ask, confirm, session, retry),
+    tryCatch(run_review_item(item, queue, home, platform, text, ask, confirm, session),
              error = function(error) list(state = "failed", message = conditionMessage(error)),
              interrupt = function(error) list(state = "failed", message = text$run_interrupted))
   }
@@ -212,7 +182,9 @@ review_item <- function(item, decision, queue, home, platform, text, ask = opens
   if (result$state != "later") {
     write_queue_json(path, encode_json(status), text)
   }
-  log_review(queue, home, item, decision, result$state, text)
+  number <- if (is.null(result$number)) item$id else result$number
+  time <- if (is.null(result$time)) Sys.time() else result$time
+  log_review(home, item, decision, result$state, text, number, time)
   invisible(result)
 }
 
@@ -278,14 +250,7 @@ review <- function() {
   queue <- queue_directory()
   session <- new.env(parent = emptyenv())
   on.exit(clear_review_session(session), add = TRUE, after = FALSE)
-  ids <- request_ids(queue)
-  ids <- ids[order(file.mtime(file.path(request_directory(queue, ids), "request.json")), ids)]
-  items <- lapply(ids[!file.exists(result_path(queue, ids))], function(id) read_queue_request(queue, id, text))
-  dataset <- read_dataset(queue, text)
-  items <- Filter(function(item) {
-    !is.null(item) && (item$type == "packages" ||
-                     (item$type == "run" && identical(item$dataset_id, dataset$id)))
-  }, items)
+  items <- waiting_requests(queue, read_dataset(queue, text), text)
   if (!length(items)) cat(text$no_waiting_requests, "\n", sep = "")
 
   for (index in seq_along(items)) {
@@ -305,7 +270,7 @@ review <- function() {
       cat(clean_console(item$code, multiline = TRUE), "\n", sep = "")
     }
     if (decision == "later") {
-      log_review(queue, home, item, "later", "waiting", text)
+      log_review(home, item, "later", "waiting", text)
       next
     }
     result <- review_item(item, decision, queue, home, platform, text, session = session)

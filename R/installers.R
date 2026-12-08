@@ -71,8 +71,8 @@ ensure_directory <- function(path, text) {
   invisible(path)
 }
 
-write_atomic <- function(path, bytes, text, mode = NULL, staging = dirname(path)) {
-  temporary <- tempfile(tmpdir = staging)
+write_atomic <- function(path, bytes, text, mode = NULL) {
+  temporary <- tempfile(tmpdir = dirname(path))
   on.exit(unlink(temporary, expand = FALSE))
   output <- file(temporary, open = "wb")
   tryCatch({
@@ -225,26 +225,27 @@ chatgpt_runner <- function(config) {
     rscript <- gsub("/", "\\", rscript, fixed = TRUE, useBytes = TRUE)
     rscript <- gsub("%", "%%", rscript, fixed = TRUE, useBytes = TRUE)
     Encoding(rscript) <- "UTF-8"
-    script <- paste(c("@echo off", "setlocal DisableDelayedExpansion", 'set "ERRORLEVEL="',
-                      "chcp 65001 >nul", paste0('"', rscript, '" --vanilla launcher.R'),
+    usage <- command_usage('"path\\to\\run.cmd"')
+    script <- paste(c("@echo off", "rem Without arguments, serves MCP over stdio.",
+                      paste("rem", usage), "setlocal DisableDelayedExpansion", 'set "ERRORLEVEL="',
+                      "chcp 65001 >nul", paste0('"', rscript, '" --vanilla "%~dp0launcher.R" %*'),
                       "exit /b %errorlevel%", ""), collapse = "\r\n")
   } else {
     filename <- "run.sh"
     command <- "/bin/sh"
     args <- list(filename)
-    script <- paste0("exec ", shQuote(rscript, type = "sh"), " --vanilla launcher.R\n")
+    usage <- command_usage('sh "path/to/run.sh"')
+    script <- paste(c("# Without arguments, serves MCP over stdio.", paste("#", usage),
+                      'case "$0" in', '  */*) launcher=${0%/*}/launcher.R ;;',
+                      "  *) launcher=./launcher.R ;;", "esac",
+                      paste0("exec ", shQuote(rscript, type = "sh"), ' --vanilla "$launcher" "$@"'), ""),
+                    collapse = "\n")
   }
   list(filename = filename, command = command, args = args,
-       bytes = charToRaw(enc2utf8(script)))
+       bytes = charToRaw(enc2utf8(script)), usage = usage)
 }
 
-prepare_chatgpt <- function(config, data_dir, home) {
-  text <- config$text
-  name <- config$name
-  platform <- config$platform
-  catalog_path <- file.path(home, ".agents", "plugins", "marketplace.json")
-  catalog <- read_catalog(catalog_path, text)
-
+chatgpt_paths <- function(data_dir, home, name, platform, text) {
   data_dir <- resolve_directory(data_dir)
   chatgpt_dir <- file.path(data_dir, "chatgpt")
   folder <- resolve_directory(file.path(chatgpt_dir, name))
@@ -260,14 +261,44 @@ prepare_chatgpt <- function(config, data_dir, home) {
       identical(run_dir, folder) || !is.null(home_relative(run_dir, folder, platform))) {
     stop(text$outside_home, call. = FALSE)
   }
+  list(plugin = folder, run = run_dir, relative = relative)
+}
+
+write_chatgpt_runner <- function(config, run_dir) {
+  runner <- chatgpt_runner(config)
+  files <- list("launcher.R" = charToRaw(config$launcher))
+  files[[runner$filename]] <- runner$bytes
+  for (name in names(files)) {
+    path <- file.path(run_dir, name)
+    if (!file.exists(path) || !identical(read_file_bytes(path), files[[name]])) {
+      write_atomic(path, files[[name]], config$text)
+    }
+  }
+  runner
+}
+
+refresh_chatgpt_runner <- function(data_dir, home, text) {
+  paths <- chatgpt_paths(data_dir, home, package_name(), desktop_platform(text), text)
+  if (dir.exists(paths$run)) write_chatgpt_runner(installer_config(text), paths$run)
+  invisible(NULL)
+}
+
+prepare_chatgpt <- function(config, data_dir, home) {
+  text <- config$text
+  name <- config$name
+  platform <- config$platform
+  catalog_path <- file.path(home, ".agents", "plugins", "marketplace.json")
+  catalog <- read_catalog(catalog_path, text)
+  paths <- chatgpt_paths(data_dir, home, name, platform, text)
+  folder <- paths$plugin
+  run_dir <- paths$run
+  relative <- paths$relative
   catalog_has_plugin(catalog, name, relative, catalog_path, text)
 
   # The cached plugin points to this working directory across R upgrades.
   ensure_directory(run_dir, text)
   run_dir <- normalize_directory(run_dir)
-  runner <- chatgpt_runner(config)
-  write_atomic(file.path(run_dir, "launcher.R"), charToRaw(config$launcher), text)
-  write_atomic(file.path(run_dir, runner$filename), runner$bytes, text)
+  runner <- write_chatgpt_runner(config, run_dir)
 
   metadata <- file.path(folder, ".codex-plugin")
   skill_dir <- file.path(folder, "skills", name)
@@ -285,7 +316,8 @@ prepare_chatgpt <- function(config, data_dir, home) {
                                   defaultPrompt = list(text$default_prompt)))
   skill <- paste(c("---", paste("name:", name),
                    "description: Use the local R tools in Work.",
-                   "---", "", text$skill_instructions, ""), collapse = "\n")
+                   "---", "", text$skill_instructions, "", text$command_hint,
+                   "", "```", runner$usage, "```", ""), collapse = "\n")
   write_json_file(file.path(folder, ".mcp.json"),
                   list(mcpServers = structure(list(server), names = name)), text)
   write_atomic(file.path(skill_dir, "SKILL.md"), charToRaw(enc2utf8(skill)), text)

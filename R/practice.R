@@ -193,6 +193,7 @@ run_live_practice <- function(code, title, dataset, home, text, deadline, state 
   on.exit(suspendInterrupts(write_atomic(file.path(folder$path, "practice.R"),
                                         charToRaw(enc2utf8(code)), text)))
   result <- practice_console(code, title, folder, text, deadline)
+  result$number <- folder$number
   result$output <- read_worker_output(folder$path, text)
   if (!result$ok && !grepl(result$message, result$output, fixed = TRUE)) {
     result$output <- paste(result$output, substr(result$message, 1L, 20000L), sep = "\n")

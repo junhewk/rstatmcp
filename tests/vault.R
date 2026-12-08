@@ -25,11 +25,10 @@ check_vault <- function() {
   select <- function(profiles, id, text) package_ns$prepare_dataset(profiles, id)
   input <- function() path
   ask <- function(prompt) password
-  yes <- function(prompt, text) TRUE
   save <- function(..., add = package_ns$add_data_file) {
     invisible(utils::capture.output(add(queue, text, ...)))
   }
-  save(choose_file = input, ask = ask, confirm = yes, select = select)
+  save(choose_file = input, ask = ask, select = select)
   vault <- package_ns$vault_path(queue)
   metadata <- file.path(queue, "dataset.json")
   dataset <- package_ns$read_dataset(queue, text)
@@ -66,16 +65,14 @@ check_vault <- function() {
   }
   save(choose_file = function() NULL)
   preserved()
-  save(choose_file = input, confirm = function(prompt, text) FALSE)
+  save(choose_file = input, ask = function(prompt) NULL)
   preserved()
-  save(choose_file = input, confirm = yes, ask = function(prompt) NULL)
-  preserved()
-  save(choose_file = input, confirm = yes,
+  save(choose_file = input,
        ask = function(prompt) if (!identical(prompt, text$vault_confirm_password)) password)
   preserved()
-  save(choose_file = input, ask = ask, confirm = yes, select = function(...) NULL)
+  save(choose_file = input, ask = ask, select = function(...) NULL)
   preserved()
-  interrupted <- tryCatch(save(choose_file = input, ask = ask, confirm = yes,
+  interrupted <- tryCatch(save(choose_file = input, ask = ask,
                                select = function(...) stop("selection test error")), error = identity)
   stopifnot(inherits(interrupted, "error"))
   preserved()
@@ -85,7 +82,7 @@ check_vault <- function() {
                                         parent = package_ns)
   broken_add <- package_ns$add_data_file
   environment(broken_add) <- list2env(list(save_vault = broken_commit), parent = package_ns)
-  failed <- tryCatch(save(choose_file = input, ask = ask, confirm = yes, select = select, add = broken_add),
+  failed <- tryCatch(save(choose_file = input, ask = ask, select = select, add = broken_add),
                      error = identity)
   stopifnot(inherits(failed, "error"))
   preserved()
@@ -120,6 +117,11 @@ check_vault <- function() {
               identical(package_ns$request_status(queue, id, text), sprintf(text$request_waiting, id)),
               !exists(".data_session", envir = package_ns, inherits = FALSE))
   }
+  save(choose_file = input, ask = ask, select = select)
+  updated <- package_ns$read_dataset(queue, text)
+  stopifnot(!identical(updated$id, dataset$id),
+            identical(package_ns$read_file_bytes(path), original),
+            identical(file.mode(path), source_mode))
 }
 
 check_vault()

@@ -1,5 +1,5 @@
 queue_directory <- function() {
-  file.path(tools::R_user_dir(package_name(), "data"), "queue")
+  file.path(tempdir(), package_name(), "queue")
 }
 
 waiting_limit <- 20L
@@ -24,16 +24,16 @@ read_dataset <- function(queue, text) {
   dataset
 }
 
-write_queue_json <- function(path, json, text, staging = dirname(path)) {
+write_queue_json <- function(path, json, text) {
   tryCatch(suppressWarnings({
     mode <- if (.Platform$OS.type == "windows") NULL else "0600"
-    write_atomic(path, charToRaw(enc2utf8(paste0(json, "\n"))), text, mode = mode, staging = staging)
+    write_atomic(path, charToRaw(enc2utf8(paste0(json, "\n"))), text, mode = mode)
   }), error = function(error) stop(text$queue_write_failed, call. = FALSE))
 }
 
-write_dataset <- function(dataset, queue, text, staging = queue) {
+write_dataset <- function(dataset, queue, text) {
   ensure_directory(queue, text)
-  write_queue_json(file.path(queue, "dataset.json"), encode_json(dataset), text, staging)
+  write_queue_json(file.path(queue, "dataset.json"), encode_json(dataset), text)
 }
 
 read_queue_request <- function(queue, id, text) {
@@ -43,9 +43,6 @@ read_queue_request <- function(queue, id, text) {
   }
   if (!is_json_number(request[["id"]]) || request[["id"]] != id) {
     stop(text$queue_unreadable, call. = FALSE)
-  }
-  if (is.null(request[["type"]]) && is_json_object(request[["spec"]])) {
-    return(list(id = id, type = "obsolete"))
   }
   type <- request[["type"]]
   if (!is_json_string(type) || !type %in% c("run", "packages") ||
@@ -68,11 +65,6 @@ request_ids <- function(queue) {
 
 request_directory <- function(queue, id) {
   file.path(queue, "requests", as.character(id))
-}
-
-request_slot_exists <- function(queue, id) {
-  path <- request_directory(queue, id)
-  file.exists(path) || isTRUE(nzchar(Sys.readlink(path), keepNA = TRUE))
 }
 
 waiting_requests <- function(queue, dataset, text) {
@@ -104,99 +96,26 @@ read_queue_result <- function(queue, id, text) {
   result
 }
 
-retire_writer <- function(directory, token) {
-  retired <- file.path(directory, ".writer-retired", token)
-  if (suppressWarnings(file.rename(file.path(directory, ".writer"), retired))) {
-    # Keep the owner directory so a delayed reaper cannot replace this destination.
-    staged <- list.files(file.path(retired, token), all.files = TRUE, no.. = TRUE, full.names = TRUE)
-    unlink(staged, recursive = TRUE, expand = FALSE)
-    return(TRUE)
-  }
-  FALSE
-}
-
-queue_unwritable <- function(text) {
-  stop(simpleError(text$queue_write_failed))
-}
-
-acquire_writer <- function(directory, text) {
-  tryCatch({
-    ensure_directory(directory, text)
-    ensure_directory(file.path(directory, ".writer-retired"), text)
-  }, error = function(error) queue_unwritable(text))
-  lock <- file.path(directory, ".writer")
-  candidate <- tempfile(".writer-", tmpdir = directory)
-  token <- paste0("owner-", Sys.getpid(), "-", basename(candidate))
-  on.exit(unlink(candidate, recursive = TRUE, expand = FALSE))
-  if (!dir.create(candidate, showWarnings = FALSE, mode = "0700") ||
-      !dir.create(file.path(candidate, token), showWarnings = FALSE, mode = "0700")) {
-    queue_unwritable(text)
-  }
-  deadline <- Sys.time() + 3
-  repeat {
-    entries <- list.files(lock, all.files = TRUE, no.. = TRUE)
-    modified <- as.numeric(file.mtime(lock))
-    stale <- !is.na(modified) && as.numeric(Sys.time()) - modified > 10
-    # Unix can atomically replace the empty lock used by earlier versions.
-    replace_empty <- stale && !length(entries) && .Platform$OS.type != "windows"
-    if (is.na(modified) || replace_empty) {
-      suppressWarnings(Sys.setFileTime(candidate, Sys.time()))
-      if (suppressWarnings(file.rename(candidate, lock))) {
-        return(file.path(lock, token))
-      }
-    } else if (stale) {
-      if (length(entries) == 1L && startsWith(entries, "owner-") &&
-          dir.exists(file.path(lock, entries))) {
-        retire_writer(directory, entries)
-      } else if (identical(entries, list.files(lock, all.files = TRUE, no.. = TRUE)) &&
-                 identical(modified, as.numeric(file.mtime(lock)))) {
-        # Windows also rejects renaming a directory over an existing empty directory.
-        retire_writer(directory, paste0("legacy-", sprintf("%.6f", modified)))
-      }
-    }
-    if (Sys.time() >= deadline) {
-      stop(text$queue_busy, call. = FALSE)
-    }
-    Sys.sleep(0.01)
-  }
-}
-
-publish_request <- function(queue, id, request, owner, text) {
-  claim <- request_directory(queue, id)
-  if (!dir.create(claim, showWarnings = FALSE, mode = "0700")) {
-    if (request_slot_exists(queue, id)) return(FALSE)
-    queue_unwritable(text)
-  }
-  published <- FALSE
-  on.exit(if (!published) unlink(claim, recursive = TRUE, expand = FALSE))
-  json <- encode_json(c(list(id = id), request))
-  # A reclaimed lease can no longer publish through its unique staging path.
-  tryCatch(write_queue_json(file.path(claim, "request.json"), json, text, staging = owner),
-           error = function(error) {
-             if (!dir.exists(owner)) stop(simpleError(text$queue_busy))
-             queue_unwritable(text)
-           })
-  published <- TRUE
-  TRUE
-}
-
 enqueue_request <- function(queue, request, text) {
-  directory <- file.path(queue, "requests")
-  # The cap and deduplication share the same lock as other queue writers.
-  owner <- acquire_writer(directory, text)
-  on.exit(if (dir.exists(owner)) retire_writer(directory, basename(owner)))
   dataset <- read_dataset(queue, text)
   if (request$type == "run" && !identical(dataset$id, request$dataset_id)) {
-    stop(text$dataset_changed, call. = FALSE)
+    stop(simpleError(text$dataset_changed))
   }
-  pending <- waiting_requests(queue, dataset, text)
-  duplicate <- check_request_capacity(request, pending, text)
+  duplicate <- check_request_capacity(request, waiting_requests(queue, dataset, text), text)
   if (!is.null(duplicate)) return(duplicate)
 
-  id <- max(c(0L, request_ids(queue)))
-  while (id < .Machine$integer.max) {
-    id <- id + 1L
-    if (publish_request(queue, id, request, owner, text)) return(id)
-  }
-  stop(simpleError(text$queue_write_failed))
+  number <- max(c(0L, request_ids(queue)))
+  if (number == .Machine$integer.max) stop(simpleError(text$queue_write_failed))
+  id <- number + 1L
+  directory <- request_directory(queue, id)
+  ensure_directory(dirname(directory), text)
+  created <- published <- FALSE
+  on.exit(if (created && !published) unlink(directory, recursive = TRUE, expand = FALSE))
+  suspendInterrupts({
+    created <- dir.create(directory, mode = "0700", showWarnings = FALSE)
+    if (!created) stop(simpleError(text$queue_write_failed))
+    write_queue_json(file.path(directory, "request.json"), encode_json(c(list(id = id), request)), text)
+    published <- TRUE
+  })
+  id
 }

@@ -87,25 +87,38 @@ schedule_listener <- function(session, queue, home, text) {
   .live_state$cancel <- later::later(poll, delay = 0.5, loop = later::global_loop())
 }
 
-.onAttach <- function(libname, pkgname) {
-  if (!interactive()) return(invisible(NULL))
-  text <- install_text()
-  queue <- queue_directory()
-  home <- os_home(list(platform = desktop_platform(text), text = text))
-  session <- tryCatch(register_live_session(request_inbox(text), text), error = function(error) NULL)
-  if (is.null(session)) {
-    packageStartupMessage(text$inbox_unavailable)
-    return(invisible(NULL))
+start_listener <- function(inbox, queue, home, text) {
+  previous <- .live_state$session
+  if (!is.null(previous) && identical(previous$inbox, inbox) &&
+      identical(read_inbox_session(inbox)$token, previous$token) && file.exists(previous$marker)) {
+    return(invisible(TRUE))
   }
+  session <- tryCatch(register_live_session(inbox, text), error = function(error) NULL)
+  if (is.null(session)) return(invisible(FALSE))
+  stop_listener()
   .live_state$session <- session
-  reg.finalizer(.live_state, function(state) {
-    marker <- state$session$marker
-    if (!is.null(marker)) unlink(marker, expand = FALSE)
-  }, onexit = TRUE)
+  if (!isTRUE(.live_state$has_finalizer)) {
+    reg.finalizer(.live_state, function(state) {
+      marker <- state$session$marker
+      if (!is.null(marker)) unlink(marker, expand = FALSE)
+    }, onexit = TRUE)
+    .live_state$has_finalizer <- TRUE
+  }
   schedule_listener(session, queue, home, text)
-  packageStartupMessage(text$session_ready)
-  dataset <- tryCatch(read_dataset(queue, text), error = function(error) NULL)
-  if (is.null(dataset)) packageStartupMessage(text$choose_data)
+  invisible(TRUE)
+}
+
+complete_data_session <- function(queue, text, data_dir = tools::R_user_dir(package_name(), "data"),
+                                  inbox = request_inbox(text),
+                                  home = os_home(list(platform = desktop_platform(text), text = text))) {
+  if (unlink(file.path(data_dir, c("vault", "queue")), recursive = TRUE, expand = FALSE) != 0L) {
+    message(text$legacy_cleanup_failed)
+  }
+  tryCatch(refresh_chatgpt_runner(data_dir, home, text), error = function(error) {
+    message(text$runner_refresh_failed)
+  })
+  cat(if (start_listener(inbox, queue, home, text)) text$session_ready else text$inbox_unavailable,
+      "\n", sep = "")
   invisible(NULL)
 }
 

@@ -61,27 +61,21 @@ decrypt_vault <- function(parts, password, text) {
 
 private_file_mode <- function() if (.Platform$OS.type == "windows") NULL else "0600"
 
-save_vault <- function(queue, encrypted, dataset, previous_id, replacing, text) {
+save_vault <- function(queue, encrypted, dataset, text) {
   path <- vault_path(queue)
   ensure_directory(dirname(path), text)
   incoming <- tempfile(".incoming-vault-", tmpdir = dirname(path))
   on.exit(unlink(incoming, expand = FALSE))
   write_atomic(incoming, encrypted, text, mode = private_file_mode())
-  directory <- file.path(queue, "requests")
-  owner <- acquire_writer(directory, text)
-  on.exit(if (dir.exists(owner)) retire_writer(directory, basename(owner)), add = TRUE)
-  if (!identical(read_dataset(queue, text)$id, previous_id) || !identical(file.exists(path), replacing)) {
-    stop(simpleError(text$dataset_changed))
-  }
+  replacing <- file.exists(path)
   backup <- tempfile(".previous-vault-", tmpdir = dirname(path))
   on.exit(unlink(backup, expand = FALSE), add = TRUE)
   if (replacing && !suppressWarnings(file.link(path, backup)) && !file.copy(path, backup)) {
     stop(simpleError(text$vault_save_failed))
   }
   suspendInterrupts({
-    if (!dir.exists(owner)) stop(simpleError(text$queue_busy))
     if (!suppressWarnings(file.rename(incoming, path))) stop(simpleError(text$vault_save_failed))
-    tryCatch(write_dataset(dataset, queue, text, staging = owner), error = function(error) {
+    tryCatch(write_dataset(dataset, queue, text), error = function(error) {
       restored <- if (replacing) suppressWarnings(file.rename(backup, path)) else unlink(path, expand = FALSE) == 0L
       if (!restored) {
         # Keep the backup available if the filesystem also refused the rollback.
