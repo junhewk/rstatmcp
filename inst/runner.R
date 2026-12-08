@@ -4,12 +4,24 @@ local({
   practice <- identical(args[[2L]], "practice")
   text <- jsonlite::read_json(file.path(work, "ko.json"))
   count <- function(value) format(value, big.mark = ",", trim = TRUE, scientific = FALSE, decimal.mark = ".")
-  mac <- identical(Sys.info()[["sysname"]], "Darwin")
-  default_device <- function(filename = "plot%02d.png", width = 1600L, height = 1200L, res = 200L,
-                             ..., family = if (mac) "AppleGothic") {
-    settings <- c(list(filename = filename, width = width, height = height, res = res), list(...))
-    settings$family <- family
-    do.call(grDevices::png, settings)
+  default_device <- function(filename = "plot%02d.png", width = 1600L, height = 1200L, res = 200L, ...) {
+    grDevices::png(filename, width, height, res = res, ...)
+  }
+  if (identical(Sys.info()[["sysname"]], "Darwin")) {
+    # Quartz ignores the device font and draws Korean text as boxes; cairo uses it.
+    grDevices::X11.options(family = "AppleGothic")
+    cairo <- tryCatch({
+      grDevices::png(tempfile(fileext = ".png"), type = "cairo")
+      grDevices::dev.off()
+      TRUE
+    }, error = function(error) FALSE, warning = function(warning) FALSE)
+    if (cairo) {
+      options(bitmapType = "cairo")
+    } else {
+      setHook("before.plot.new", function(...) {
+        if (identical(names(grDevices::dev.cur()), "quartz_off_screen")) graphics::par(family = "AppleGothic")
+      })
+    }
   }
 
   output <- file("output.txt", open = "wt", encoding = "UTF-8")
