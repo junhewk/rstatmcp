@@ -1,3 +1,8 @@
+# rstatmcp 0.6.0
+
+- First CRAN release.
+- The help pages are written with roxygen2, and `?rstatmcp` gives an overview of a session.
+
 # rstatmcp 0.5.6
 
 - In practice data, the number of rows per person follows rounded shares from the real data. Before, every person had the median number of rows, so the AI could think that each patient had exactly two teeth. A row count held by fewer than 10 people joins the nearest count.
