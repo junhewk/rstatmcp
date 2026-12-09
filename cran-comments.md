@@ -1,12 +1,15 @@
 ## Check status
 
-`R CMD check --as-cran`: no errors, no warnings.
+`R CMD check --as-cran` on version 0.6.0: no errors, no warnings.
 
 - Linux (Ubuntu 26.04), R 4.6.2, with the PDF manual and with pandoc for README.md and NEWS.md
 - Linux (Ubuntu 26.04), R 4.2.3
-- Windows 11, R 4.6.2, Rtools 4.5 (version 0.5.3, without the PDF manual)
+- macOS 15.8 (Apple silicon), R 4.6.2
+- Windows 11, R 4.6.2, Rtools 4.5
+- win-builder, R-oldrelease (R 4.5.3), with the PDF manual
+- Linux (Debian), R-devel (2026-12-07 r91037), with pandoc for README.md and NEWS.md
 
-NOTEs: new submission, and the compiler flags of the test machine's R build. On R 4.2.3 the current time could not be verified.
+NOTEs: new submission. From the local machines: pandoc missing on macOS and Windows, the compiler flags of the Linux R build, and on R 4.2.3 the current time could not be verified.
 
 C++17 is specified because R 4.2 uses C++14 by default.
 
