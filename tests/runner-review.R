@@ -69,7 +69,7 @@ check_worker <- function(root) {
             identical(readLines(file.path(output, "nested", "made.txt")), "relative output"))
   log <- readLines(file.path(output, "output.txt"), encoding = "UTF-8")
   if (isTRUE(l10n_info()[["UTF-8"]])) {
-    stopifnot(identical(log[[1L]], sprintf(text$real_run_header, "3", "1")))
+    stopifnot(identical(log[[1L]], sprintf(text$real_run_header, "3", "1", text$all_rows)))
   }
   stopifnot("[1] 3" %in% log, any(grepl("recorded message", log, fixed = TRUE)),
             any(grepl("recorded warning", log, fixed = TRUE)))
@@ -89,15 +89,16 @@ check_worker <- function(root) {
   stopifnot(!failure$ok, failure$expression == 2L, identical(failure$message, "worker error"),
             length(failure_log) == 2L, identical(failure_log[[2L]], "[1] 1"))
   if (isTRUE(l10n_info()[["UTF-8"]])) {
-    stopifnot(identical(failure_log[[1L]], sprintf(korean$real_run_header, "3", "1")))
+    stopifnot(identical(failure_log[[1L]], sprintf(korean$real_run_header, "3", "1", korean$all_rows)))
   }
   blocked <- tryCatch(package_ns$run_worker("1", data, errors, text, "linux", root), error = identity)
   stopifnot(inherits(blocked, "error"))
 
-  columns <- list(score = list(type = "number", range = list(1, 5), digits = 1L))
+  columns <- list(score = list(type = "number", knots = as.list(seq(1, 5, by = .5)),
+                               digits = 1L, missing = .02))
   practice <- package_ns$run_practice(
     'stopifnot(nrow(data) == 200L, identical(names(data), "score"))',
-    columns, ai, "linux", root
+    list(columns = columns, rows = 200L), ai, "linux", root
   )
   stopifnot(practice$ok)
 
@@ -125,7 +126,7 @@ check_review <- function(root) {
   write.csv(real, path, row.names = FALSE)
   password <- "synthetic test password"
   invisible(utils::capture.output(package_ns$add_data_file(queue, text, choose_file = function() path,
-    ask = function(prompt) password, select = function(profiles, id, text) package_ns$prepare_dataset(profiles, id))))
+    ask = function(prompt) password, select = package_ns$prepare_dataset)))
   dataset <- package_ns$read_dataset(queue, text)
   dataset_id <- dataset$id
   stopifnot(!exists(".data_session", envir = package_ns, inherits = FALSE))
@@ -262,7 +263,7 @@ check_review <- function(root) {
   outcomes <- text$log_outcomes
   stopifnot(identical(names(rows), unlist(text$log_headings)),
             identical(rows[[2L]], c(99L, 2L, 3L, 3L, 4L, 5L)),
-            identical(rows[[4L]], c(text$decline, rep(text$run, 2L), text$decline, rep(text$run, 2L))),
+            identical(rows[[4L]], c(text$decline, rep(text$run_all, 2L), text$decline, text$run, text$run_all)),
             identical(rows[[5L]], c(outcomes$declined, outcomes$done, outcomes$failed,
                                      outcomes$declined, outcomes$done, outcomes$failed)),
             identical(package_ns$audit_row(c("=A1", " +A1", "-A1", "@A1")),

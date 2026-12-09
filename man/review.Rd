@@ -21,6 +21,12 @@ On approval, enter the password set by \code{\link{add_data}} to open
 the encrypted copy. The selected real data remains in memory only while
 reviewing requests in this call.
 
+Choose the confirmation half to check a finding from practice. Choose
+all data for an analysis planned before practice. When either half has
+fewer than 100 people, approved analyses use all data. The output and
+\file{log.csv} record the choice of rows. The saved \file{analysis.R}
+selects the same rows from the original CSV.
+
 The real run saves its output, plots, and a rerunnable script under
 \file{rstatmcp-results} in the operating system's home folder. The
 number in a dated result folder is the next available number for that

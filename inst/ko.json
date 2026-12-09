@@ -32,7 +32,7 @@
   "real_figures": "실제 자료 분석 그림",
   "show_results_failed": "실제 결과를 RStudio에 표시하지 못했습니다.",
   "practice_run_header": "연습 자료 %s행으로 실행했습니다.",
-  "real_run_header": "실제 자료 %s행, %s열로 실행했습니다.",
+  "real_run_header": "실제 자료 %s행, %s열로 실행했습니다. 사용한 자료는 %s입니다.",
   "review_interactive": "대화형 R 세션에서 review()를 실행하세요.",
   "review_number": "요청 %d번",
   "ai_summary": "AI가 쓴 설명:",
@@ -78,7 +78,11 @@
   "types": {
     "number": "숫자",
     "category": "범주",
-    "date": "날짜 (연도만)"
+    "ordered": "순서가 있는 범주",
+    "unordered": "순서가 없는 범주",
+    "date": "날짜",
+    "text": "텍스트",
+    "person": "사람 번호"
   },
   "other_category": "기타",
   "sensitive_names": [
@@ -97,6 +101,7 @@
     "기록",
     "특이사항"
   ],
+  "person_id_pattern": "식별|아이디|(?:환자|등록|차트|대상자|연구|개인|사람|수진자|회원)[ _]*번호",
   "hangul_names": "^[가-힣]{2,4}$",
   "hidden_name": "열 이름이 식별 정보나 기록을 나타냅니다.",
   "hidden_distinct_number": "거의 모든 숫자가 서로 다릅니다.",
@@ -109,14 +114,12 @@
   "category_too_many": "합친 뒤에도 범주가 30개를 넘습니다.",
   "number_unavailable": "모든 값을 숫자로 읽을 수 없습니다.",
   "number_too_few": "비어 있지 않은 숫자가 30개 미만입니다.",
-  "number_no_range": "표시할 수 있는 숫자 범위가 없습니다.",
+  "number_no_range": "표시할 수 있는 범위가 없습니다.",
   "rare_missing": "%s 열에서 기타로 합쳐도 10명 미만인 값은 결측으로 처리했습니다.",
   "column_shown": "보임",
   "column_hidden": "숨김",
   "choose_column": "바꿀 열 번호를 입력하세요. 없으면 Enter ",
   "invalid_column": "목록에 있는 열 번호를 입력하세요.",
-  "show_number": "숫자로 보이기",
-  "show_category": "범주로 보이기",
   "hide_column": "숨기기",
   "practice_range": "연습 범위",
   "no_shown_columns": "표시할 열이 없습니다.",
@@ -149,7 +152,7 @@
   "chatgpt_open_failed": "설치 화면을 열지 못했습니다. 다음 링크를 브라우저 주소창에 붙여넣으세요.",
   "claude_install": "Claude에서 설치(Install)를 누르세요.",
   "claude_next": "Claude Desktop을 켜 둔 채 Cowork를 여세요.",
-  "chatgpt_install": "ChatGPT에서 설치(Install)를 누르세요.",
+  "chatgpt_install": "ChatGPT에서 Install을 선택하세요. 이미 설치했고 도구가 작동하지 않으면 \"...\" 메뉴에서 Uninstall을 선택한 다음 Install을 선택하세요.",
   "chatgpt_next": "새 Work 대화를 시작하세요.",
   "ask_for_check": "채팅에 'describe_data 도구를 호출해 줘'라고 입력하세요.",
   "live_consent": "저장하면 AI가 이 R 세션에서 코드를 실행하고 변수를 만듭니다. 연습과 실제 분석 결과는 ~/rstatmcp-results에 저장합니다.",
@@ -157,5 +160,33 @@
   "chatgpt_interactive": "대화형 R 세션에서 connect(\"ChatGPT\")를 실행하고 플러그인 파일 저장을 확인하세요.",
   "practice_no_dataset": "먼저 add_data()로 자료를 저장하세요.",
   "warning_prefix": "경고: ",
-  "error_prefix": "오류: "
+  "error_prefix": "오류: ",
+  "column_choices": {
+    "number": "숫자",
+    "ordered": "순서가 있는 범주",
+    "unordered": "순서가 없는 범주",
+    "date": "날짜",
+    "text": "텍스트",
+    "person": "사람 번호"
+  },
+  "order_categories": "낮은 범주부터 번호를 입력하세요. 순서를 유지하려면 Enter를 누르세요. ",
+  "invalid_order": "각 범주 번호를 한 번씩 입력하세요.",
+  "date_unavailable": "일부 값을 날짜로 읽을 수 없습니다.",
+  "person_unavailable": "사람을 구분할 값이 없습니다.",
+  "text_description": "AI가 볼 수 없는 텍스트가 들어 있습니다.",
+  "person_description": "번호가 같은 행은 한 사람의 자료입니다. 연습 자료는 같은 사람의 행이 닮는 정도를 반영하지 않습니다.",
+  "practice_examples": [
+    "추가 기록이 없습니다.",
+    "추후 확인할 예정입니다.",
+    "항목 3개를 확인했습니다."
+  ],
+  "practice_notice": "R은 반올림한 요약과 사람 절반에서 파악한 관계를 바탕으로 가상의 사람 자료를 만들었습니다. AI가 대략적인 결과를 알 수 있으며, review()로 나머지 절반에서 확인할 수 있습니다.",
+  "practice_small": "두 집단 중 적어도 한쪽이 100명 미만입니다. 연습은 서로 독립적으로 생성한 200행으로 하고, review()는 전체 행을 사용합니다.",
+  "run_confirmation": "확인용 절반에서 실행 (%d명)",
+  "run_confirmation_log": "확인용 절반에서 실행",
+  "run_all": "전체 자료에서 실행",
+  "review_halves": "연습에서 발견한 결과는 확인용 절반으로 확인하세요. 연습 전에 정한 분석은 전체 자료로 실행하세요.",
+  "confirmation_rows": "확인용 절반",
+  "all_rows": "전체 실제 자료",
+  "windows_server_blocked": "Windows가 연결 프로그램을 차단했습니다. Windows 보안에서 Smart App Control 설정을 확인하세요."
 }

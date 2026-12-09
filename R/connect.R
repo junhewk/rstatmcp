@@ -20,6 +20,9 @@ connect <- function(app = NULL) {
   }
 
   config <- installer_config(text)
+  if (config$platform == "win32" && !server_starts(config$command)) {
+    stop(simpleError(text$windows_server_blocked))
+  }
   data_dir <- tools::R_user_dir(config$name, "data")
   if (app == "Claude") {
     target <- prepare_claude(config, data_dir)
@@ -39,6 +42,12 @@ connect <- function(app = NULL) {
   }
   cat(c(steps, text$ask_for_check), sep = "\n")
   invisible(target)
+}
+
+server_starts <- function(command) {
+  status <- tryCatch(suppressWarnings(system2(command, stdout = FALSE, stderr = FALSE)),
+                     error = function(error) NA_integer_)
+  isTRUE(status == 1L)
 }
 
 open_installer <- function(app, target, platform) {

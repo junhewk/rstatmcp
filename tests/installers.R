@@ -44,6 +44,9 @@ expect_error(noninteractive_connect("ChatGPT"), actual_text$chatgpt_interactive)
 local({
   calls <- character()
   approved <- FALSE
+  starts <- FALSE
+  probe_config <- current_config
+  probe_config$platform <- "win32"
   ask <- connect
   environment(ask) <- list2env(list(
     interactive = function() TRUE,
@@ -55,7 +58,12 @@ local({
     },
     installer_config = function(...) {
       calls <<- c(calls, "config")
-      current_config
+      probe_config
+    },
+    server_starts = function(command) {
+      calls <<- c(calls, "probe")
+      stopifnot(identical(command, probe_config$command))
+      starts
     },
     os_home = function(config) root,
     prepare_chatgpt = function(config, data_dir, home) {
@@ -71,9 +79,25 @@ local({
   stopifnot(is.null(ask("ChatGPT")), identical(calls, "confirm"))
   approved <- TRUE
   calls <- character()
+  expect_error(ask("ChatGPT"), actual_text$windows_server_blocked)
+  stopifnot(identical(calls, c("confirm", "config", "probe")))
+  starts <- TRUE
+  calls <- character()
   steps <- utils::capture.output(link <- ask("ChatGPT"))
   stopifnot(identical(link, "codex://test"), length(steps) == 3L,
-            identical(calls, c("confirm", "config", "prepare", "open")))
+            identical(calls, c("confirm", "config", "probe", "prepare", "open")))
+})
+
+local({
+  status <- 1L
+  starts <- package_ns$server_starts
+  environment(starts) <- list2env(list(system2 = function(command, stdout, stderr) {
+    stopifnot(identical(command, "test-server"), identical(stdout, FALSE), identical(stderr, FALSE))
+    status
+  }), parent = package_ns)
+  stopifnot(starts("test-server"))
+  status <- 127L
+  stopifnot(!starts("test-server"))
 })
 
 # Stored ZIP entries preserve arbitrary bytes, including under a UTF-8 name when supported.

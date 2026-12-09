@@ -3,9 +3,9 @@
   "instructions": "Start with describe_data. After submitting a request, ask the user to run review() in RStudio and use get_status to check it. Use request_packages for any packages that need installing.",
   "language_rule": "Answer in the user's language.",
   "practice_rule": "Use try_code to practice. The user sees your code and output in RStudio. Draw plots normally without opening a PNG device. Each page is saved separately.",
-  "pick_rule": "Number the analyses and explain what each one shows. Let the user choose which to run. Practice data is generated independently for each column. Do not interpret practice statistics or use them to choose an analysis. Send only the user's choices to request_run. Its code must start from data and run without variables created during practice.",
+  "pick_rule": "Number the analyses and explain what each one shows. Let the user choose which to run. Send only those choices to request_run. Its code must start from data and run without variables created during practice.",
   "skill_description": "Practice and request local R analyses in Work.",
-  "skill_instructions": "Use the registered rstatmcp tools in Work. Start with describe_data, then use try_code to practice with the available data. Number the analyses and ask the user to choose. Do not interpret practice statistics. Send only the analyses the user chooses to request_run. Its code must start from data and run independently of the practice session.",
+  "skill_instructions": "Start with describe_data, then use try_code. Practice rows are invented. Pairwise relationships are approximate. Interactions and curved relationships are missing. Treat findings as leads for review() to confirm on the other half. Independent practice findings mean nothing for the real data. Number the analyses and ask the user to choose. Submit only their choices to request_run, with code that starts from data and runs independently of practice.",
   "default_prompt": "Call describe_data.",
   "no_live_session": "In RStudio, run library(rstatmcp) and add_data(), then try again.",
   "session_busy": "RStudio is busy. Tell the user and try again shortly.",
@@ -49,10 +49,15 @@
   "error_prefix": "Error: ",
   "types": {
     "number": "numeric",
-    "category": "categorical",
-    "date": "date (year only)"
+    "category": "category",
+    "ordered": "ordered category",
+    "unordered": "unordered category",
+    "date": "date",
+    "text": "text",
+    "person": "person number"
   },
   "practice_range": "practice range",
+  "number_no_range": "No practice range is available.",
   "no_shown_columns": "No columns are available to describe.",
   "rpc_invalid_request": "Invalid Request",
   "rpc_invalid_params": "Invalid params",
@@ -64,7 +69,7 @@
   "tools": [
     {
       "name": "describe_data",
-      "description": "Call this first. It lists the selected columns, their types, categories, and practice ranges.",
+      "description": "Call this first. It lists the selected columns, their types, category order, and practice ranges. It explains what the invented data can show.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -190,5 +195,9 @@
         "destructiveHint": false
       }
     }
-  ]
+  ],
+  "text_description": "This column holds text you cannot see.",
+  "person_description": "Rows with the same number belong to one person. Practice does not imitate similarity within a person.",
+  "practice_relationships": "Practice rows are invented people. Pairwise relationships are approximate. Interactions and curved relationships are missing. A finding is a lead until review() confirms it on people not used for practice.",
+  "practice_independent": "Practice rows are invented and the columns are independent. Practice findings mean nothing for the real data."
 }

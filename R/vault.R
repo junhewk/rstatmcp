@@ -122,8 +122,12 @@ review_vault_data <- function(queue, dataset, session, text, ask) {
     rm(password)
     if (!is.null(original)) {
       labels <- dataset_text(dataset, text)
-      data <- restore_dataset(read_csv_bytes(original$bytes, labels), dataset$columns, labels)
-      rm(original)
+      raw <- read_csv_bytes(original$bytes, labels)
+      data <- restore_dataset(raw, dataset$columns, labels, dataset$person_key)
+      session$confirmation <- if (!is.null(dataset$confirmation_people)) {
+        !exploration_rows(person_keys(raw, dataset$person_key))
+      }
+      rm(original, raw)
       session$data <- data
       session$id <- dataset$id
       return(data)

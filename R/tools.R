@@ -31,11 +31,12 @@ request_run <- function(arguments, dataset, queue, home, text, user, deadline) {
   }
   timeout <- floor(min(45, deadline - as.numeric(Sys.time()) - 1))
   if (timeout < 1L) return(tool_content(text$session_busy, error = TRUE))
-  result <- run_practice(item$code, dataset$columns, text, home = home, timeout = as.integer(timeout),
+  result <- run_practice(item$code, dataset, text, home = home, timeout = as.integer(timeout),
                          language = attr(user, "language"))
   if (!isTRUE(result$ok)) {
     message <- paste(c(text$practice_failed, result$output, substr(result$message, 1L, 20000L)), collapse = "\n")
-    output <- sub(sprintf(text$practice_run_header, "200"), sprintf(user$practice_run_header, "200"),
+    size <- format(dataset$rows, big.mark = ",", trim = TRUE, scientific = FALSE, decimal.mark = ".")
+    output <- sub(sprintf(text$practice_run_header, size), sprintf(user$practice_run_header, size),
                   result$output, fixed = TRUE)
     if (endsWith(output, text$output_truncated)) {
       output <- paste0(substr(output, 1L, nchar(output) - nchar(text$output_truncated)), user$output_truncated)
@@ -68,7 +69,11 @@ call_session_tool <- function(name, arguments, queue, home, text = ai_text(), de
     switch(name,
       describe_data = {
         description <- if (is.null(dataset)) text$connected else describe_snapshot(dataset, text)
-        tool_content(paste(description, text$practice_rule, text$pick_rule, text$language_rule, sep = "\n\n"))
+        model <- if (!is.null(dataset)) {
+          if (is.null(dataset$confirmation_people)) text$practice_independent else text$practice_relationships
+        }
+        tool_content(paste(c(description, model, text$practice_rule, text$pick_rule, text$language_rule),
+                           collapse = "\n\n"))
       },
       try_code = {
         title <- check_practice_title(arguments$title, text)

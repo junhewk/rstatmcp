@@ -32,21 +32,28 @@ clear_review_session <- function(session) {
   invisible(gc())
 }
 
-analysis_script <- function(code, columns, text) {
+analysis_script <- function(code, columns, text, confirmation = FALSE, person_key = person_column(columns)) {
   functions <- c(
     function_source("read_file_bytes", read_file_bytes),
     function_source("read_csv_bytes", read_csv_bytes),
     function_source("read_data_csv", read_data_csv),
-    function_source("date_years", date_years),
+    function_source("read_dates", read_dates),
     function_source("read_numbers", read_numbers),
-    function_source("selected_frame", selected_frame),
+    function_source("person_column", person_column),
+    function_source("person_keys", person_keys),
+    function_source("person_numbers", person_numbers),
+    function_source("exploration_rows", exploration_rows),
     function_source("clean_console", clean_console),
     function_source("restore_dataset", restore_dataset),
+    function_source("select_confirmation", select_confirmation),
     function_source("reload_data", reload_data)
   )
   labels <- text[c("csv_unreadable", "csv_too_small", "column_prefix", "other_category", "missing_columns")]
+  columns <- lapply(columns, function(column) column[intersect(names(column), c("type", "categories"))])
   paste(c("data <- local({", functions, paste0("text <- ", r_value(labels)),
-          paste0("reload_data(file.choose(), ", r_value(columns), ", text)"), "})", "", code, ""),
+          paste0("reload_data(file.choose(), ", r_value(columns), ", text, ",
+                 r_value(confirmation), ", ", r_value(if (confirmation) person_key), ")"),
+          "})", "", code, ""),
         collapse = "\n")
 }
 
@@ -83,7 +90,7 @@ review_run_failure <- function(result, text) {
   }
 }
 
-run_review_item <- function(item, queue, home, platform, text, ask, confirm, session) {
+run_review_item <- function(item, queue, home, platform, text, ask, confirm, session, confirmation) {
   packages <- check_packages(item$packages, text)
   if (item$type == "packages") {
     if (!prepare_packages(packages, text, confirm)) return(list(state = "later"))
@@ -100,15 +107,18 @@ run_review_item <- function(item, queue, home, platform, text, ask, confirm, ses
 
   data <- review_vault_data(queue, dataset, session, text, ask)
   if (is.null(data)) return(list(state = "later"))
+  if (confirmation) data <- select_confirmation(data, session$confirmation, person_column(dataset$columns))
+  scope <- if (confirmation) text$confirmation_rows else text$all_rows
   time <- Sys.time()
   folder <- create_result_folder(home, text, as.Date(time, tz = ""))
   folder$time <- time
   output <- folder$output
   failure <- review_run_failure(run_worker(item$code, data, output, text, platform, home,
-                                          allow_unsandboxed = TRUE), text)
+                                          allow_unsandboxed = TRUE, scope = scope), text)
   if (!is.null(failure)) return(c(failure, folder))
   failure <- review_run_failure({
-    script <- analysis_script(item$code, dataset$columns, dataset_text(dataset, text))
+    script <- analysis_script(item$code, dataset$columns, dataset_text(dataset, text), confirmation,
+                              dataset$person_key)
     write_atomic(file.path(output, "analysis.R"), charToRaw(enc2utf8(script)), text)
     list(ok = TRUE)
   }, text)
@@ -127,7 +137,8 @@ log_review <- function(home, item, decision, outcome, text, number = item$id, ti
   root <- results_directory(home)
   ensure_directory(root, text)
   log <- file.path(root, "log.csv")
-  decisions <- c(run = text$run, decline = text$decline, later = text$later)
+  decisions <- c(run = text$run, all = text$run_all, confirmation = text$run_confirmation_log,
+                 decline = text$decline, later = text$later)
   outcomes <- unlist(text$log_outcomes)
   bom <- as.raw(c(239, 187, 191))
   header <- c(bom, charToRaw(enc2utf8(audit_row(unlist(text$log_headings)))))
@@ -153,6 +164,7 @@ log_review <- function(home, item, decision, outcome, text, number = item$id, ti
     write_atomic(log, bytes, text, mode = mode)
   }
   summary <- if (item$type == "run") item$summary else text$packages_summary
+  if (item$type == "run" && decision == "run") decision <- "all"
   row <- audit_row(c(format(time, "%Y-%m-%d %H:%M:%S %z"), number, summary,
                      decisions[[decision]], outcomes[[outcome]]))
   stream <- file(log, "ab")
@@ -172,7 +184,8 @@ review_item <- function(item, decision, queue, home, platform, text, ask = opens
   result <- if (decision == "decline") {
     list(state = "declined")
   } else {
-    tryCatch(run_review_item(item, queue, home, platform, text, ask, confirm, session),
+    tryCatch(run_review_item(item, queue, home, platform, text, ask, confirm, session,
+                            confirmation = decision == "confirmation"),
              error = function(error) list(state = "failed", message = conditionMessage(error)),
              interrupt = function(error) list(state = "failed", message = text$run_interrupted))
   }
@@ -241,6 +254,22 @@ show_real_results <- function(directory, text, viewer = getOption("viewer")) {
   invisible(NULL)
 }
 
+review_decision <- function(item, dataset, text, menu = utils::menu) {
+  analysis <- item$type == "run"
+  related <- analysis && !is.null(dataset$confirmation_people)
+  actions <- c(if (related) c("confirmation", "all") else "run",
+               if (analysis) "view_code", "decline", "later")
+  choices <- c(if (related) c(sprintf(text$run_confirmation, dataset$confirmation_people), text$run_all) else text$run,
+               if (analysis) text$view_code, text$decline, text$later)
+  if (related) cat(text$review_halves, "\n", sep = "")
+  repeat {
+    choice <- menu(choices)
+    decision <- if (choice == 0L) "later" else actions[[choice]]
+    if (decision != "view_code") return(decision)
+    cat(clean_console(item$code, multiline = TRUE), "\n", sep = "")
+  }
+}
+
 review <- function() {
   text <- user_text()
   if (!interactive()) stop(simpleError(text$review_interactive))
@@ -251,7 +280,8 @@ review <- function() {
   queue <- queue_directory()
   session <- new.env(parent = emptyenv())
   on.exit(clear_review_session(session), add = TRUE, after = FALSE)
-  items <- waiting_requests(queue, read_dataset(queue, text), text)
+  dataset <- read_dataset(queue, text)
+  items <- waiting_requests(queue, dataset, text)
   if (!length(items)) cat(text$no_waiting_requests, "\n", sep = "")
 
   for (index in seq_along(items)) {
@@ -263,13 +293,7 @@ review <- function() {
     packages <- check_packages(item$packages, text)
     cat(text$review_packages, if (length(packages)) paste(packages, collapse = ", ") else text$no_packages, "\n")
     if (item$type == "run" && platform != "darwin") cat(text$no_sandbox, "\n", sep = "")
-    actions <- c("run", if (item$type == "run") "view_code", "decline", "later")
-    repeat {
-      choice <- utils::menu(unlist(text[actions], use.names = FALSE))
-      decision <- if (choice == 0L) "later" else actions[[choice]]
-      if (decision != "view_code") break
-      cat(clean_console(item$code, multiline = TRUE), "\n", sep = "")
-    }
+    decision <- review_decision(item, dataset, text)
     if (decision == "later") {
       log_review(home, item, "later", "waiting", text)
       next

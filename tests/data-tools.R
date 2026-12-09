@@ -3,23 +3,16 @@ package_ns <- asNamespace("rstatmcp")
 text <- package_ns$user_text("en")
 ai <- package_ns$ai_text()
 stopifnot(length(formals(add_data)) == 0L)
-number_range <- package_ns$number_range
-stopifnot(identical(number_range(rep(42:58, each = 10L)), c(42, 58)),
-          identical(number_range(seq(1, 2.2, length.out = 120L)), c(1.1, 2.1)),
-          identical(number_range(rep(40:79, each = 10L)), c(40, 75)),
-          isTRUE(all.equal(number_range(rep(c(40.024, 40.985), each = 20L)), c(40.1, 40.9))))
-skewed <- c(rep(80, 12), rep(84, 24), rep(100, 150), rep(127, 43), rep(130, 10), 9000)
-stopifnot(identical(number_range(skewed), c(80, 130)),
-          identical(number_range(skewed[-which(skewed == 130)[1:2]]), c(85, 125)))
-number_labels <- package_ns$category_choice(rep(c("10", "9", "2"), each = 10L), text)
+number_labels <- package_ns$category_choice(rep(c("10", "9", "2"), each = 10L),
+                                            seq_len(30L), "ordered", NULL, text)
 stopifnot(identical(number_labels$metadata$categories, list("2", "9", "10")))
 
 unsafe_name <- paste0("flag\nfake", intToUtf8(0x2028L), "\rx", intToUtf8(0x85L))
 unsafe_label <- paste0("a\nb", intToUtf8(0x2029L), "\tz", intToUtf8(0x9bL))
-described_columns <- list(glucose = list(type = "number", range = list(80, 130)),
-                          sex = list(type = "category", categories = list("1", "2")),
-                          visit = list(type = "date", range = list(1990, 2020)))
-described_columns[[unsafe_name]] <- list(type = "category", categories = list(unsafe_label))
+described_columns <- list(glucose = list(type = "number", knots = list(80, 130)),
+                          sex = list(type = "ordered", categories = list("1", "2")),
+                          visit = list(type = "date", range = list("1990", "2020")))
+described_columns[[unsafe_name]] <- list(type = "unordered", categories = list(unsafe_label))
 described <- package_ns$describe_snapshot(list(columns = described_columns), text)
 lines <- strsplit(described, "\n", fixed = TRUE)[[1L]]
 stopifnot(length(lines) == 4L,
@@ -104,10 +97,9 @@ for (bad in c(one_row, empty, paste0(path, ".missing"))) {
 stopifnot(!dir.exists(queue))
 
 profiles <- package_ns$inspect_data(original, text)
-choose <- package_ns$choose_columns
-environment(choose) <- list2env(list(readline = function(prompt) ""), parent = package_ns)
 menu_calls <- 0L
-consent <- utils::capture.output(selected <- choose(profiles["glucose"], "choose-test", text,
+consent <- utils::capture.output(selected <- package_ns$choose_columns(profiles["glucose"], "choose-test", text,
+  read = function(prompt) "",
   menu = function(choices) {
     stopifnot(identical(choices, c(text$save_data, text$choose_again, text$cancel_data)))
     menu_calls <<- menu_calls + 1L
@@ -115,42 +107,45 @@ consent <- utils::capture.output(selected <- choose(profiles["glucose"], "choose
     1L
   }))
 stopifnot(selected$id == "choose-test", menu_calls == 1L,
-          identical(tail(consent, 2L), c(text$live_consent, "Save menu")),
+          identical(tail(consent, 3L), c(text$practice_small, text$live_consent, "Save menu")),
           grepl("~/rstatmcp-results", text$live_consent, fixed = TRUE))
 
+constant <- profiles$constant
+constant$type <- "number"
 stopifnot(identical(profiles$patient_name$choice$reason, text$hidden_name),
           identical(profiles[[korean_private]]$choice$reason, text$hidden_name),
           identical(profiles$people$choice$reason, text$hidden_people_names),
           identical(profiles$serial$choice$reason, text$hidden_distinct_number),
           identical(profiles$long_text$choice$reason, text$hidden_long_text),
           !is.null(profiles$all_missing$choice$reason), !is.null(profiles$constant$choice$reason),
-          identical(package_ns$column_choice(profiles$constant, "number", text)$reason, text$number_no_range),
-          identical(profiles$visit$choice$values, as.numeric(years)),
+          identical(package_ns$column_choice(constant, text, seq_len(size))$reason, text$number_no_range),
+          identical(profiles$visit$choice$values, as.numeric(as.Date(sprintf("%d-01-02", years)))),
           identical(profiles$visit$choice$metadata$type, "date"),
           isTRUE(profiles$arm$choice$dropped), all(is.na(profiles$arm$choice$values[1:3])),
           sum(profiles$merge$choice$values == text$other_category) == 11L)
 
 set.seed(713L)
 seed <- .Random.seed
-prepared <- package_ns$prepare_dataset(profiles)
-invisible(package_ns$make_practice_data(prepared$columns))
+prepared <- package_ns$prepare_dataset(profiles, text = text)
+invisible(package_ns$make_practice_data(prepared))
 stopifnot(identical(seed, .Random.seed), !dir.exists(queue))
 rm(".Random.seed", envir = .GlobalEnv)
 package_ns$write_dataset(prepared, queue, text)
 active <- package_ns$restore_dataset(original, prepared$columns, text)
 stopifnot(identical(as.character(active$arm), profiles$arm$choice$values),
-          identical(levels(active$arm), c("A", "B")), is.double(active$visit))
+          identical(levels(active$arm), c("A", "B")), inherits(active$visit, "Date"))
 
 dataset <- package_ns$read_dataset(queue, text)
-stopifnot(setequal(names(dataset), c("id", "columns")),
+stopifnot(identical(dataset$id, prepared$id), is.null(dataset$model), is.null(dataset$confirmation_people),
           !any(c("patient_name", "people", "serial", "all_missing", "constant") %in% names(dataset$columns)),
           dataset$columns[[code_name]]$digits == 1L)
-practice <- package_ns$make_practice_data(dataset$columns)
+practice <- package_ns$make_practice_data(dataset)
 stopifnot(nrow(practice) == 200L, identical(names(practice), names(active)),
           identical(levels(practice$merge), levels(active$merge)),
-          all(vapply(practice, function(values) sum(is.na(values)) == 4L, logical(1L))),
+          all(vapply(practice, function(values) sum(is.na(values)), integer(1L)) ==
+                round(200L * vapply(dataset$columns, "[[", numeric(1L), "missing"))),
           !exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE))
-limits <- unlist(dataset$columns$glucose$range)
+limits <- range(unlist(dataset$columns$glucose$knots))
 values <- profiles$glucose$choice$values
 stopifnot(sum(values <= limits[[1L]]) >= 10L, sum(values >= limits[[2L]]) >= 10L,
           limits[[2L]] < 1000L,
@@ -173,16 +168,16 @@ message_text <- function(result) result$content[[1L]]$text
 
 description <- call_tool("describe_data")
 stopifnot(identical(message_text(description),
-                    paste(package_ns$describe_snapshot(prepared, ai), ai$practice_rule, ai$pick_rule,
+                    paste(package_ns$describe_snapshot(prepared, ai), ai$practice_independent, ai$practice_rule, ai$pick_rule,
                           ai$language_rule, sep = "\n\n")))
-stopifnot(nrow(package_ns$make_practice_data(package_ns$empty_object())) == 200L)
+stopifnot(nrow(package_ns$make_practice_data(list(columns = package_ns$empty_object(), rows = 200L))) == 200L)
 quoted_name <- paste0(korean_name, '"\\', '); stop("literal") #')
 quoted_levels <- list('"; stop("literal") #', paste0(korean_name, "\\", intToUtf8(0x1f9eaL)))
-quoted <- list(list(type = "category", categories = quoted_levels))
+quoted <- list(list(type = "ordered", categories = quoted_levels, cum = list(.5, 1), missing = .02))
 names(quoted) <- quoted_name
 quoted_dataset <- dataset
 quoted_dataset$columns <- c(dataset$columns, quoted)
-quoted_frame <- package_ns$make_practice_data(quoted_dataset$columns)
+quoted_frame <- package_ns$make_practice_data(quoted_dataset)
 stopifnot(identical(tail(names(quoted_frame), 1L), quoted_name),
           identical(levels(quoted_frame[[quoted_name]]), unlist(quoted_levels)))
 
@@ -213,7 +208,7 @@ stopifnot(identical(message_text(packages), sprintf(ai$request_queued, 2L)),
 repeated <- jsonlite::parse_json('{"id":1,"id":1}')
 stopifnot(isTRUE(call_tool("get_status", repeated)$isError))
 
-updated <- package_ns$prepare_dataset(profiles)
+updated <- package_ns$prepare_dataset(profiles, text = text)
 package_ns$write_dataset(updated, queue, text)
 old <- package_ns$read_queue_request(queue, 1L, text)
 stopifnot(identical(old$dataset_id, dataset$id), !identical(old$dataset_id, updated$id),

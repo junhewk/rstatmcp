@@ -23,7 +23,7 @@ check_vault <- function() {
 
   files <- function(folder) list.files(folder, all.files = TRUE, recursive = TRUE, full.names = TRUE)
   before <- files(tempdir())
-  select <- function(profiles, id, text) package_ns$prepare_dataset(profiles, id)
+  select <- function(profiles, id, text) package_ns$prepare_dataset(profiles, id, text)
   input <- function() path
   ask <- function(prompt) password
   save <- function(..., add = package_ns$add_data_file) {

@@ -1,3 +1,9 @@
+# rstatmcp 0.5.0
+
+- Practice data models approximate pairwise relationships from an exploration half. `review()` can confirm a finding on the other half or run a planned analysis on all the data. With fewer than 100 people in either half, practice uses 200 independent rows and review uses all the data.
+- Column selection supports ordered and unordered categories, dates and intervals, example text, and integer person numbers for repeated rows. Real runs and saved scripts use the selected column types and rows.
+- `connect()` checks that the Windows server can start and mentions Smart App Control if it is blocked. The ChatGPT instructions explain how to reinstall from the plugin menu.
+
 # rstatmcp 0.4.0
 
 - The compiled MCP server lists tools without starting R and uses a local socket to reach the open R session for tool calls.

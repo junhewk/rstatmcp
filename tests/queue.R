@@ -6,8 +6,8 @@ text <- package_ns$user_text("en")
 queue <- package_ns$queue_directory()
 stopifnot(startsWith(queue, file.path(tempdir(), "")), !dir.exists(queue),
           is.null(package_ns$read_dataset(queue, text)), !file.exists(package_ns$vault_path(queue)))
-columns <- list(score = list(type = "number", range = list(10L, 50L), digits = 0L))
-dataset <- list(id = "session-test", columns = columns)
+columns <- list(score = list(type = "number", knots = as.list(seq(10, 50, by = 5L)), digits = 0L, missing = .02))
+dataset <- list(id = "session-test", columns = columns, rows = 200L)
 password <- "session test password"
 encrypted <- package_ns$encrypt_vault(charToRaw("score\n25\n"), "original.csv", dataset$id, password, text)
 package_ns$save_vault(queue, encrypted, dataset, text)

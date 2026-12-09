@@ -34,7 +34,7 @@ local({
     input <- file("stdin", "rb")
     data <- tryCatch(unserialize(input), finally = close(input))
     header <- if (practice) sprintf(text$practice_run_header, count(nrow(data))) else
-      sprintf(text$real_run_header, count(nrow(data)), count(ncol(data)))
+      sprintf(text$real_run_header, count(nrow(data)), count(ncol(data)), text$scope)
     cat(header, "\n", sep = "")
     workspace <- list2env(list(data = data), parent = globalenv())
 

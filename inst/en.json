@@ -32,7 +32,7 @@
   "real_figures": "Figures from the real analysis",
   "show_results_failed": "Could not display the real results.",
   "practice_run_header": "Ran on %s practice rows.",
-  "real_run_header": "Ran on %s rows and %s columns of real data.",
+  "real_run_header": "Ran on %s rows and %s columns from %s.",
   "review_interactive": "Run review() in an interactive R session.",
   "review_number": "Request %d",
   "ai_summary": "AI summary",
@@ -77,8 +77,12 @@
   "column_prefix": "Column",
   "types": {
     "number": "numeric",
-    "category": "categorical",
-    "date": "date (year only)"
+    "category": "category",
+    "ordered": "ordered category",
+    "unordered": "unordered category",
+    "date": "date",
+    "text": "text",
+    "person": "person number"
   },
   "other_category": "Other",
   "sensitive_names": [
@@ -97,6 +101,7 @@
     "기록",
     "특이사항"
   ],
+  "person_id_pattern": "식별|아이디|(?:환자|등록|차트|대상자|연구|개인|사람|수진자|회원)[ _]*번호",
   "hangul_names": "^[가-힣]{2,4}$",
   "hidden_name": "The column name suggests identifiers or notes.",
   "hidden_distinct_number": "Almost every number is different.",
@@ -115,8 +120,6 @@
   "column_hidden": "Hidden",
   "choose_column": "Enter a column number to change, or press Enter to continue. ",
   "invalid_column": "Enter a column number from the list.",
-  "show_number": "Show as numeric",
-  "show_category": "Show as categorical",
   "hide_column": "Hide column",
   "practice_range": "practice range",
   "no_shown_columns": "No columns are available to describe.",
@@ -149,7 +152,7 @@
   "chatgpt_open_failed": "Could not open the installer. Paste this link into your browser.",
   "claude_install": "Choose Install in Claude.",
   "claude_next": "Keep Claude Desktop open and go to Cowork.",
-  "chatgpt_install": "Choose Install in ChatGPT.",
+  "chatgpt_install": "Choose Install in ChatGPT. If it is already installed and the tools do not work, choose Uninstall in the \"...\" menu, then Install.",
   "chatgpt_next": "Start a new Work conversation.",
   "ask_for_check": "In the chat, type: Call the describe_data tool.",
   "live_consent": "Saving allows AI code to run in this R session and create variables here. Practice files and real results are saved in ~/rstatmcp-results.",
@@ -157,5 +160,33 @@
   "chatgpt_interactive": "Run connect(\"ChatGPT\") in an interactive R session and approve the plugin file changes.",
   "practice_no_dataset": "Save a dataset with add_data() first.",
   "warning_prefix": "Warning: ",
-  "error_prefix": "Error: "
+  "error_prefix": "Error: ",
+  "column_choices": {
+    "number": "Number",
+    "ordered": "Ordered category",
+    "unordered": "Unordered category",
+    "date": "Date",
+    "text": "Text",
+    "person": "Person number"
+  },
+  "order_categories": "Enter the category numbers from low to high, or press Enter to keep the order. ",
+  "invalid_order": "Enter each category number once.",
+  "date_unavailable": "Some values could not be read as dates.",
+  "person_unavailable": "There are no values to identify people.",
+  "text_description": "This column holds text you cannot see.",
+  "person_description": "Rows with the same number belong to one person. Practice does not imitate similarity within a person.",
+  "practice_examples": [
+    "No additional notes.",
+    "Follow-up planned.",
+    "Reviewed 3 items."
+  ],
+  "practice_notice": "R made invented people from rounded summaries and relationships learned from one half of the people. The AI can learn rough results, and review() can check them on the other half.",
+  "practice_small": "At least one half has fewer than 100 people. Practice uses 200 independent rows, and review() uses all rows.",
+  "run_confirmation": "Run on the confirmation half (%d people)",
+  "run_confirmation_log": "Run on the confirmation half",
+  "run_all": "Run on all data",
+  "review_halves": "Use the confirmation half for a finding from practice. Use all data for an analysis decided before practice.",
+  "confirmation_rows": "the confirmation half",
+  "all_rows": "all real data",
+  "windows_server_blocked": "Windows blocked the connection program. Check the Smart App Control setting in Windows Security."
 }

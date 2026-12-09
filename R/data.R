@@ -56,110 +56,32 @@ decimal_places <- function(values) {
   which.max(tabulate(bins + 1L, nbins = 16L)) - 1L
 }
 
-number_range <- function(values) {
-  values <- sort(values[is.finite(values)])
-  quantiles <- stats::quantile(values, c(0.05, 0.95), names = FALSE)
-  minimum <- values[[10L]]
-  maximum <- values[[length(values) - 9L]]
-  lower <- max(quantiles[[1L]], minimum)
-  upper <- min(quantiles[[2L]], maximum)
-  width <- upper - lower
-  if (!is.finite(width) || width <= 0) {
-    return(NULL)
-  }
-  increments <- 10^floor(log10(width)) / c(1, 2, 5, 10)
-  for (inward in c(FALSE, TRUE)) {
-    for (increment in increments) {
-      scaled <- c(lower, upper) / increment
-      rounded <- round(scaled) * increment
-      if (!all(is.finite(rounded))) {
-        next
-      }
-      if (inward && rounded[[1L]] < minimum) {
-        rounded[[1L]] <- ceiling(scaled[[1L]]) * increment
-      }
-      if (inward && rounded[[2L]] > maximum) {
-        rounded[[2L]] <- floor(scaled[[2L]]) * increment
-      }
-      if (rounded[[1L]] < rounded[[2L]] && rounded[[1L]] >= minimum && rounded[[2L]] <= maximum) {
-        return(rounded)
-      }
-    }
-  }
-  NULL
-}
-
-category_choice <- function(values, text) {
-  labels <- sort(unique(values[!is.na(values)]), method = "radix")
-  counts <- tabulate(match(values, labels), nbins = length(labels))
-  rare <- counts < 10L
-  in_other <- rare | labels == text$other_category
-  dropped <- any(rare) && sum(counts[in_other]) < 10L
-  if (any(rare)) {
-    values[values %in% labels[rare]] <- if (dropped) NA_character_ else text$other_category
-  }
-  categories <- sort(unique(values[!is.na(values)]), method = "radix")
-  numbers <- suppressWarnings(as.numeric(categories))
-  if (all(is.finite(numbers))) {
-    categories <- categories[order(numbers, method = "radix")]
-  }
-  reason <- if (length(categories) < 2L) text$category_too_few else
-    if (length(categories) > 30L) text$category_too_many else NULL
-  list(values = values, metadata = list(type = "category", categories = as.list(categories)),
-       reason = reason, dropped = dropped)
-}
-
-column_choice <- function(profile, type, text) {
-  if (type == "category") {
-    values <- if (profile$date) as.character(profile$numbers) else profile$values
-    choice <- category_choice(values, text)
-    if (profile$date) {
-      choice$metadata$years <- TRUE
-    }
-    return(choice)
-  }
-  values <- profile$numbers
-  observed <- !is.na(values)
-  metadata <- list(type = if (profile$date) "date" else "number")
-  reason <- NULL
-  digits <- 0L
-  if (any(!is.na(profile$values) & !observed)) {
-    reason <- text$number_unavailable
-  } else if (sum(observed) < 30L) {
-    reason <- text$number_too_few
-  } else {
-    range <- number_range(values)
-    if (is.null(range)) {
-      reason <- text$number_no_range
-    } else {
-      metadata$range <- as.list(range)
-      if (!profile$date) {
-        digits <- decimal_places(profile$values[observed])
-      }
-      metadata$digits <- digits
-    }
-  }
-  list(values = values, metadata = metadata, reason = reason)
+id_column_name <- function(name, text) {
+  words <- tolower(gsub("([a-z0-9])([A-Z])", "\\1_\\2", name))
+  grepl("(^|[^a-z0-9])(id[0-9]*|identifier)([^a-z0-9]|$)|^(person|patient|participant|subject|user|record|sample)[_ -]?(id|no|number)$",
+        words, perl = TRUE) ||
+    grepl(text$person_id_pattern, name, perl = TRUE)
 }
 
 private_column_name <- function(name, text) {
   words <- tolower(gsub("([a-z0-9])([A-Z])", "\\1_\\2", name))
   english <- paste0(
-    "(^|[^a-z0-9])(id[0-9]*|identifier|name|phone|mobile|tel|telephone|address|addr|",
+    "(^|[^a-z0-9])(name|phone|mobile|tel|telephone|address|addr|",
     "email|e[-_ ]?mail|notes?|memo|comments?|remarks?)([^a-z0-9]|$)",
-    "|^(patientid|userid|recordid|sampleid|participantid|fullname|firstname|lastname|",
-    "phonenumber|mobilenumber|emailaddress)$"
+    "|^(fullname|firstname|lastname|phonenumber|mobilenumber|emailaddress)$"
   )
-  grepl(english, words, perl = TRUE) ||
+  id_column_name(name, text) || grepl(english, words, perl = TRUE) ||
     any(vapply(text$sensitive_names, grepl, logical(1L), x = name, fixed = TRUE))
 }
 
-date_years <- function(values) {
+read_dates <- function(values) {
+  values <- sub("[Tt ][0-9]{1,2}:[0-9]{2}.*$", "", trimws(values))
+  compact <- grepl("^(19|20)[0-9]{6}$", values)
+  values[compact] <- sub("^([0-9]{4})([0-9]{2})([0-9]{2})$", "\\1-\\2-\\3", values[compact])
   matches <- !is.na(values) & grepl("^[0-9]{4}[-/.][0-9]{1,2}[-/.][0-9]{1,2}$", values)
-  years <- rep.int(NA_real_, length(values))
-  dates <- as.Date(gsub("[/.]", "-", values[matches]), format = "%Y-%m-%d")
-  years[matches] <- as.numeric(format(dates, "%Y"))
-  years
+  dates <- rep.int(NA_real_, length(values))
+  dates[matches] <- as.numeric(as.Date(gsub("[/.]", "-", values[matches]), format = "%Y-%m-%d"))
+  as.Date(dates, origin = "1970-01-01")
 }
 
 read_numbers <- function(values) {
@@ -168,63 +90,204 @@ read_numbers <- function(values) {
   numbers
 }
 
+date_range <- function(knots) {
+  as.list(format(as.Date(range(knots), origin = "1970-01-01"), "%Y"))
+}
+
+person_column <- function(columns) {
+  names(columns)[vapply(columns, function(column) identical(column$type, "person"), logical(1L))]
+}
+
+person_keys <- function(raw, person) {
+  keys <- if (length(person)) raw[[person]] else rep.int(NA_character_, length(raw[[1L]]))
+  missing <- is.na(keys)
+  if (any(missing)) {
+    # Prefix the field lengths so a separator inside a value is unambiguous.
+    fields <- lapply(unname(raw), function(column) {
+      values <- enc2utf8(column[missing])
+      ifelse(is.na(values), "-", paste0(nchar(values, type = "bytes"), ":", values))
+    })
+    keys[missing] <- do.call(paste, c(fields, list(sep = "\x1f")))
+  }
+  enc2utf8(keys)
+}
+
+person_numbers <- function(raw, person, keys = person_keys(raw, person)) {
+  if (!length(person)) return(seq_along(raw[[1L]]))
+  keys <- paste0(ifelse(is.na(raw[[person]]), "row:", "id:"), keys)
+  match(keys, unique(keys))
+}
+
+exploration_rows <- function(keys) {
+  distinct <- unique(keys)
+  explore <- substr(openssl::md5(distinct), 1L, 1L) %in% as.character(0:7)
+  explore[match(keys, distinct)]
+}
+
+category_choice <- function(values, people, type, order, text) {
+  labels <- sort(unique(values[!is.na(values)]), method = "radix")
+  counts <- count_people(match(values, labels), people, length(labels))
+  rare <- counts < 10L
+  other <- text$other_category
+  dropped <- any(rare) && length(unique(people[values %in% labels[rare | labels == other]])) < 10L
+  if (any(rare)) values[values %in% labels[rare]] <- if (dropped) NA_character_ else other
+
+  levels <- sort(unique(values[!is.na(values)]), method = "radix")
+  ordinary <- setdiff(levels, other)
+  numbers <- read_numbers(ordinary)
+  if (!anyNA(numbers)) ordinary <- ordinary[base::order(numbers, method = "radix")]
+  levels <- c(intersect(order, ordinary), setdiff(ordinary, order), intersect(other, levels))
+  reason <- if (length(levels) < 2L) text$category_too_few else
+    if (length(levels) > 30L) text$category_too_many else NULL
+  list(values = values, metadata = list(type = type, categories = as.list(levels)),
+       reason = reason, dropped = dropped)
+}
+
+column_choice <- function(profile, text, people) {
+  type <- profile$type
+  metadata <- list(type = type)
+  reason <- profile$hidden
+  if (!is.null(reason)) return(list(metadata = metadata, reason = reason))
+
+  values <- profile$values
+  if (type %in% c("ordered", "unordered")) {
+    choice <- category_choice(values, people, type, profile$order, text)
+    if (!isTRUE(profile$chosen) && length(choice$metadata$categories) == 2L) {
+      choice$metadata$type <- "ordered"
+    }
+    return(choice)
+  }
+  if (type == "person") {
+    if (all(is.na(values))) return(list(metadata = metadata, reason = text$person_unavailable))
+    metadata$rows_per_person <- as.integer(round(stats::median(tabulate(people))))
+  }
+  if (type %in% c("number", "date")) {
+    present <- !is.na(values)
+    values <- if (type == "date") as.numeric(profile$dates) else profile$numbers
+    if (anyNA(values[present])) {
+      reason <- if (type == "date") text$date_unavailable else text$number_unavailable
+    } else if (type == "number" && sum(present) < 30L) {
+      reason <- text$number_too_few
+    } else {
+      knots <- number_knots(values, people, minimum_step = if (type == "date") 1 else 0)
+      if (is.null(knots) || (type == "number" && knots[[1L]] == knots[[length(knots)]])) {
+        reason <- text$number_no_range
+      } else {
+        metadata$knots <- as.list(knots)
+        metadata$digits <- if (type == "date") 0L else decimal_places(profile$values[present])
+        if (type == "date") metadata$range <- date_range(knots)
+      }
+    }
+  }
+  list(values = values, metadata = metadata, reason = reason)
+}
+
 inspect_column <- function(values, name, text) {
   present <- !is.na(values)
   observed <- values[present]
-  years <- date_years(values)
-  is_date <- length(observed) > 0L && !anyNA(years[present])
-  numbers <- if (is_date) years else read_numbers(values)
-  numeric <- length(observed) > 0L && all(is.finite(numbers[!is.na(values)]))
-  whole <- numeric && all(numbers[!is.na(values)] == trunc(numbers[!is.na(values)]))
-  distinct <- length(unique(if (numeric) numbers[!is.na(values)] else observed))
-  type <- if (is_date || (numeric && !(whole && distinct <= 10L))) "number" else "category"
-  profile <- list(values = values, numbers = numbers, date = is_date)
-  choice <- column_choice(profile, type, text)
+  dates <- read_dates(values)
+  numbers <- read_numbers(values)
+  date <- length(observed) > 0L && !anyNA(dates[present])
+  numeric <- length(observed) > 0L && !anyNA(numbers[present])
+  whole <- numeric && all(numbers[present] == trunc(numbers[present]))
+  distinct <- length(unique(if (numeric) numbers[present] else observed))
+  type <- if (date) "date" else
+    if ((whole && distinct <= 10L) || distinct == 2L) "ordered" else
+      if (numeric) "number" else "unordered"
 
-  reason <- if (nchar(name) > 60L) text$hidden_column_length else
+  hidden <- if (nchar(name) > 60L) text$hidden_column_length else
     if (private_column_name(name, text)) text$hidden_name else
-    if (!is_date && whole && distinct > 10L && distinct / length(observed) >= 0.9) {
+    if (!date && whole && distinct > 10L && distinct / length(observed) >= 0.9) {
       text$hidden_distinct_number
-    } else if (!numeric && distinct > 20L && mean(grepl(text$hangul_names, observed, perl = TRUE)) > 0.5) {
+    } else if (!numeric && !date && distinct > 20L && mean(grepl(text$hangul_names, observed, perl = TRUE)) > 0.5) {
       text$hidden_people_names
-    } else if (!numeric && any(nchar(observed) > 60L)) text$hidden_long_text else
-      if (!numeric && distinct > 30L) text$hidden_distinct_text else NULL
-  if (!is.null(reason)) {
-    choice$reason <- reason
-  }
-  profile$choice <- choice
-  profile
+    } else if (!numeric && !date && any(nchar(observed) > 60L)) text$hidden_long_text else
+      if (!numeric && !date && distinct > 30L) text$hidden_distinct_text else NULL
+  list(values = values, numbers = numbers, dates = dates, type = type, hidden = hidden,
+       id = id_column_name(name, text))
+}
+
+split_column <- function(profiles) {
+  names(profiles)[vapply(profiles, function(profile) isTRUE(profile$split), logical(1L))]
+}
+
+refresh_choices <- function(profiles, text) {
+  raw <- lapply(profiles, "[[", "values")
+  people <- person_numbers(raw, split_column(profiles))
+  lapply(profiles, function(profile) {
+    profile$choice <- column_choice(profile, text, people)
+    profile
+  })
 }
 
 inspect_data <- function(data, text) {
   profiles <- lapply(names(data), function(name) inspect_column(data[[name]], name, text))
   names(profiles) <- names(data)
-  profiles
+  ids <- which(vapply(profiles, function(profile) {
+    profile$id && any(!is.na(profile$values))
+  }, logical(1L)))
+  repeated <- ids[vapply(profiles[ids], function(profile) {
+    anyDuplicated(profile$values[!is.na(profile$values)]) > 0L
+  }, logical(1L))]
+  showable <- repeated[nchar(names(profiles)[repeated]) <= 60L]
+  if (length(showable)) {
+    index <- showable[[1L]]
+    profiles[[index]]$type <- "person"
+    profiles[[index]]$hidden <- NULL
+  }
+  # Hiding the person number still keeps that person's rows together.
+  candidates <- c(showable, repeated, ids)
+  if (length(candidates)) profiles[[candidates[[1L]]]]$split <- TRUE
+  refresh_choices(profiles, text)
 }
 
-prepare_dataset <- function(profiles, id = basename(tempfile("dataset-"))) {
-  choices <- lapply(profiles, "[[", "choice")
-  shown <- Filter(function(choice) is.null(choice$reason), choices)
+prepare_dataset <- function(profiles, id = basename(tempfile("dataset-")), text = user_text()) {
+  shown <- Filter(function(choice) is.null(choice$reason), lapply(profiles, "[[", "choice"))
   columns <- if (length(shown)) lapply(shown, "[[", "metadata") else empty_object()
-  list(id = id, columns = columns)
-}
+  raw <- lapply(profiles, "[[", "values")
+  person_key <- split_column(profiles)
+  keys <- person_keys(raw, person_key)
+  people <- person_numbers(raw, person_key, keys)
+  exploration <- exploration_rows(keys)
+  confirmation_people <- length(unique(people[!exploration]))
+  related <- length(unique(people[exploration])) >= 100L && confirmation_people >= 100L
 
-selected_frame <- function(values, columns, size) {
-  for (name in names(columns)) {
-    column <- columns[[name]]
-    if (column$type == "category") {
-      values[[name]] <- factor(values[[name]], levels = unlist(column$categories, use.names = FALSE))
-    } else {
-      values[[name]] <- as.numeric(values[[name]])
+  values <- lapply(shown, "[[", "values")
+  dates <- names(columns)[vapply(columns, function(column) column$type == "date", logical(1L))]
+  if (related && length(dates) > 1L) {
+    anchor <- values[[dates[[1L]]]]
+    anchor_bounds <- range(unlist(columns[[dates[[1L]]]]$knots, use.names = FALSE))
+    for (name in dates[-1L]) {
+      values[[name]] <- values[[name]] - anchor
+      knots <- number_knots(values[[name]], people, minimum_step = 1)
+      columns[[name]]$knots <- if (!is.null(knots)) as.list(knots)
+      columns[[name]]$range <- if (!is.null(knots)) date_range(anchor_bounds + range(knots))
     }
   }
-  structure(values, names = names(columns), row.names = seq_len(size), class = "data.frame")
+  for (name in names(columns)) {
+    column <- columns[[name]]
+    if (column$type == "person") next
+    observed <- values[[name]]
+    column$missing <- max(.02, round(mean(is.na(observed)), 2L))
+    if (column$type %in% c("ordered", "unordered")) {
+      codes <- match(observed, unlist(column$categories, use.names = FALSE))
+      column$cum <- as.list(round(cumsum(tabulate(codes, length(column$categories))) / sum(!is.na(codes)), 2L))
+      values[[name]] <- codes
+    }
+    columns[[name]] <- column
+  }
+  margins <- model_margins(columns)
+  model <- if (related && length(margins)) {
+    fit_model(lapply(values[names(margins)], function(value) value[exploration]), margins, people[exploration])
+  }
+  list(id = id, columns = columns, model = model, confirmation_people = if (related) confirmation_people,
+       rows = if (related) min(2000L, signif(sum(exploration), 2L)) else 200L,
+       person_key = if (length(person_key)) person_key,
+       language = attr(text, "language"))
 }
 
-reload_data <- function(path, columns, text) restore_dataset(read_data_csv(path, text), columns, text)
-
-restore_dataset <- function(raw, columns, text) {
-  missing <- setdiff(names(columns), names(raw))
+restore_dataset <- function(raw, columns, text, person_key = NULL) {
+  missing <- setdiff(c(names(columns), person_key), names(raw))
   if (length(missing)) {
     stop(simpleError(sprintf(text$missing_columns, paste(clean_console(missing), collapse = ", "))))
   }
@@ -232,20 +295,34 @@ restore_dataset <- function(raw, columns, text) {
   for (name in names(columns)) {
     column <- columns[[name]]
     observed <- values[[name]]
-    if (column$type == "date" || isTRUE(column$years)) {
-      observed <- date_years(observed)
-    }
-    if (column$type == "category") {
-      observed <- as.character(observed)
-      levels <- unlist(column$categories, use.names = FALSE)
-      unknown <- !is.na(observed) & !(observed %in% levels)
-      observed[unknown] <- if (text$other_category %in% levels) text$other_category else NA_character_
-    } else {
-      observed <- read_numbers(observed)
-    }
-    values[[name]] <- observed
+    values[[name]] <- switch(column$type,
+      number = read_numbers(observed),
+      date = read_dates(observed),
+      text = observed,
+      person = person_numbers(raw, name), {
+        levels <- unlist(column$categories, use.names = FALSE)
+        unknown <- !is.na(observed) & !(observed %in% levels)
+        observed[unknown] <- if (text$other_category %in% levels) text$other_category else NA_character_
+        factor(observed, levels = levels)
+      })
   }
-  selected_frame(values, columns, length(raw[[1L]]))
+  structure(values, row.names = seq_along(raw[[1L]]), class = "data.frame")
+}
+
+select_confirmation <- function(data, rows, person) {
+  data <- data[rows, , drop = FALSE]
+  if (length(person)) data[[person]] <- match(data[[person]], unique(data[[person]]))
+  rownames(data) <- NULL
+  data
+}
+
+reload_data <- function(path, columns, text, confirmation = FALSE, person_key = person_column(columns)) {
+  raw <- read_data_csv(path, text)
+  data <- restore_dataset(raw, columns, text, if (confirmation) person_key)
+  if (confirmation) {
+    data <- select_confirmation(data, !exploration_rows(person_keys(raw, person_key)), person_column(columns))
+  }
+  data
 }
 
 display_label <- function(value, quoted = FALSE) {
@@ -260,6 +337,11 @@ display_label <- function(value, quoted = FALSE) {
   if (quoted) encoded else substr(encoded, 2L, nchar(encoded) - 1L)
 }
 
+column_type_label <- function(column, text) {
+  type <- if (length(column$categories) == 2L) "category" else column$type
+  text$types[[type]]
+}
+
 describe_snapshot <- function(snapshot, text) {
   columns <- snapshot$columns
   if (!length(columns)) {
@@ -267,15 +349,22 @@ describe_snapshot <- function(snapshot, text) {
   }
   descriptions <- vapply(names(columns), function(name) {
     column <- columns[[name]]
-    heading <- paste0(display_label(name), ": ", text$types[[column$type]])
-    if (column$type == "category") {
+    heading <- paste0(display_label(name), ": ", column_type_label(column, text))
+    if (column$type %in% c("ordered", "unordered")) {
       labels <- vapply(column$categories, display_label, character(1L), quoted = TRUE)
-      paste(heading, paste(labels, collapse = ", "))
-    } else {
-      bounds <- format(unlist(column$range, use.names = FALSE), trim = TRUE, digits = 15L,
-                       scientific = FALSE, decimal.mark = ".")
-      paste0(heading, ", ", text$practice_range, " ", paste(bounds, collapse = "~"))
+      separator <- if (column$type == "ordered" && length(labels) > 2L) " < " else ", "
+      return(paste(heading, paste(labels, collapse = separator)))
     }
+    if (column$type == "text") return(paste0(heading, ". ", text$text_description))
+    if (column$type == "person") return(paste0(heading, ". ", text$person_description))
+    bounds <- if (column$type == "date") {
+      if (is.null(column$range)) return(paste(heading, text$number_no_range))
+      unlist(column$range, use.names = FALSE)
+    } else {
+      ends <- unlist(column$knots[c(1L, length(column$knots))], use.names = FALSE)
+      format(ends, trim = TRUE, digits = 15L, scientific = FALSE, decimal.mark = ".")
+    }
+    paste0(heading, ", ", text$practice_range, " ", paste(bounds, collapse = "~"))
   }, character(1L))
   paste(descriptions, collapse = "\n")
 }
@@ -290,7 +379,7 @@ show_choices <- function(profiles, text) {
   labels <- vapply(names(profiles), display_label, character(1L))
   hidden <- vapply(choices, function(choice) !is.null(choice$reason), logical(1L))
   status <- paste0("[", ifelse(hidden, text$column_hidden, text$column_shown), "]")
-  types <- vapply(choices, function(choice) text$types[[choice$metadata$type]], character(1L))
+  types <- vapply(choices, function(choice) column_type_label(choice$metadata, text), character(1L))
   lines <- paste(format(seq_along(profiles), width = 2L), pad_display(status),
                  pad_display(labels), pad_display(types), sep = "  ")
   for (index in seq_along(profiles)) {
@@ -333,31 +422,72 @@ warn_data_location <- function(path, text, platform = desktop_platform(text),
   if (connected) cat(text$connected_folder, "\n", sep = "")
 }
 
-choose_columns <- function(profiles, id, text, menu = utils::menu) {
+category_order <- function(levels, text, read) {
+  ordinary <- setdiff(unlist(levels, use.names = FALSE), text$other_category)
+  if (length(levels) < 3L || all(!is.na(read_numbers(ordinary)))) return(ordinary)
+  cat(paste(seq_along(ordinary), vapply(ordinary, display_label, character(1L))), sep = "\n")
+  repeat {
+    answer <- trimws(read(text$order_categories))
+    if (!nzchar(answer)) return(ordinary)
+    tokens <- strsplit(answer, "[[:space:]]+")[[1L]]
+    if (length(tokens) == length(ordinary) && all(grepl("^[0-9]+$", tokens))) {
+      index <- suppressWarnings(as.integer(tokens))
+      if (setequal(index, seq_along(ordinary))) return(ordinary[index])
+    }
+    cat(text$invalid_order, "\n", sep = "")
+  }
+}
+
+choose_columns <- function(profiles, id, text, menu = utils::menu, read = readline) {
+  types <- c("number", "ordered", "unordered", "date", "text", "person")
+  choices <- c(unlist(text$column_choices[types], use.names = FALSE), text$hide_column)
   repeat {
     show_choices(profiles, text)
-    answer <- trimws(readline(text$choose_column))
+    answer <- trimws(read(text$choose_column))
     if (nzchar(answer)) {
       index <- suppressWarnings(as.integer(answer))
       if (!grepl("^[0-9]+$", answer) || is.na(index) || index < 1L || index > length(profiles)) {
         cat(text$invalid_column, "\n")
         next
       }
-      choice <- menu(c(text$show_number, text$show_category, text$hide_column),
-                     title = display_label(names(profiles)[[index]]))
-      if (choice == 3L) {
-        profiles[[index]]$choice$reason <- text$hidden_user
-      } else if (choice > 0L && nchar(names(profiles)[[index]]) <= 60L) {
-        type <- c("number", "category")[[choice]]
-        profiles[[index]]$choice <- column_choice(profiles[[index]], type, text)
+      choice <- menu(choices, title = display_label(names(profiles)[[index]]))
+      if (choice == 0L) next
+      if (choice == length(choices)) {
+        profiles[[index]]$hidden <- text$hidden_user
+        profiles <- refresh_choices(profiles, text)
+        next
+      }
+      if (nchar(names(profiles)[[index]]) > 60L) next
+      type <- types[[choice]]
+      profile <- profiles[[index]]
+      profile$type <- type
+      profile$chosen <- TRUE
+      profile$hidden <- NULL
+      profile$split <- NULL
+      if (type == "person" && any(!is.na(profile$values))) {
+        profile$split <- TRUE
+        for (previous in setdiff(seq_along(profiles), index)) {
+          profiles[[previous]]$split <- NULL
+          if (profiles[[previous]]$type == "person" && is.null(profiles[[previous]]$hidden)) {
+            profiles[[previous]]$hidden <- text$hidden_user
+          }
+        }
+      }
+      profiles[[index]] <- profile
+      profiles <- refresh_choices(profiles, text)
+      selected <- profiles[[index]]$choice
+      if (type == "ordered" && is.null(selected$reason)) {
+        profiles[[index]]$order <- category_order(selected$metadata$categories, text, read)
+        profiles <- refresh_choices(profiles, text)
       }
       next
     }
 
-    snapshot <- prepare_dataset(profiles, id)
+    snapshot <- prepare_dataset(profiles, id, text)
     cat(describe_snapshot(snapshot, text), "\n", sep = "")
     cat(text$practice_preview, "\n")
-    print(make_practice_data(snapshot$columns)[1:3, , drop = FALSE], row.names = FALSE)
+    print(make_practice_data(snapshot)[1:3, , drop = FALSE], row.names = FALSE)
+    cat(if (is.null(snapshot$confirmation_people)) text$practice_small else text$practice_notice, "\n", sep = "")
     cat(text$live_consent, "\n", sep = "")
     action <- menu(c(text$save_data, text$choose_again, text$cancel_data))
     if (action == 2L) {

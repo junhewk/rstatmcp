@@ -84,12 +84,13 @@ check_practice <- function() {
     unlink(home, recursive = TRUE)
   })
 
-  columns <- list(score = list(type = "number", range = list(10, 20), digits = 0L))
-  dataset <- list(id = "live-practice", columns = columns)
+  columns <- list(score = list(type = "number", knots = as.list(seq(10, 20, length.out = 9L)),
+                               digits = 0L, missing = .02))
+  dataset <- list(id = "live-practice", columns = columns, rows = 200L)
   package_ns$write_dataset(dataset, queue, text)
   folders <- file.path(home, "rstatmcp-results", "practice")
   bootstrap <- "> data <- rstatmcp::practice_data()"
-  stopifnot(identical(practice_data(), package_ns$make_practice_data(columns)))
+  stopifnot(identical(practice_data(), package_ns$make_practice_data(dataset)))
 
   grDevices::pdf(file.path(home, "session-device.pdf"))
   grDevices::dev.control(displaylist = "enable")
@@ -168,7 +169,7 @@ check_practice <- function() {
             identical(package_ns$read_json_text(file.path(folders, "02_Analysis", "practice.R")), second_code),
             !isTRUE(third$result$isError))
 
-  replacement <- list(id = "replacement", columns = list(other = columns$score))
+  replacement <- list(id = "replacement", columns = list(other = columns$score), rows = 200L)
   package_ns$write_dataset(replacement, queue, text)
   result <- run("stopifnot(identical(names(data), 'other'), rstatmcp_live_kept == 417L)")
   stopifnot(!isTRUE(result$result$isError), grepl(bootstrap, result$text, fixed = TRUE))

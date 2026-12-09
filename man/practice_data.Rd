@@ -9,20 +9,24 @@ Recreates the simulated practice data for the dataset selected with
 \code{\link{add_data}} in this R session.
 }
 \details{
-The generator uses the selected column names, types, categories, and
-practice ranges. It draws each column independently and leaves R's
-random-number generator state unchanged. The original CSV and the
-encrypted copy stay closed.
+The generator uses rounded summaries to draw invented people. It
+approximates pairwise relationships learned from the exploration half.
+If either half has fewer than 100 people, it draws columns independently.
+R's random-number generator state stays unchanged. The original CSV and
+the encrypted copy stay closed.
 
 Save a dataset with \code{\link{add_data}} before calling this function.
 The listener runs \code{data <- rstatmcp::practice_data()} when it needs
 to initialize \code{data} for a practice call.
 }
 \value{
-A data frame with 200 simulated rows and one column for each selected
-column, or zero columns when none are selected. Numeric columns and
-date columns (years) are numeric vectors. Categorical columns are factors.
-Each column includes four missing values.
+A data frame with one column for each selected column, or zero columns
+when none are selected. The number of rows is the size of the exploration
+half rounded to two significant digits, capped at 2000. Independent
+practice uses 200 rows. Category columns are factors, date columns are
+\code{Date} vectors, and text columns contain fixed example sentences.
+Person numbers are grouped integers. Other columns use rounded missing
+shares of at least two percent.
 }
 \examples{
 if (interactive()) {

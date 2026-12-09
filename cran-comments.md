@@ -2,7 +2,7 @@
 
 `R CMD check --as-cran --no-manual` on Linux with R 4.2.3 and R 4.6.2: no errors, no warnings. NOTEs: new submission, and some from the check container (no pandoc, the distribution's compiler flags; on R 4.2.3 the current time could not be verified and .o files could not be inspected).
 
-The main workflow was also run on macOS with R 4.6.2. A MinGW UCRT cross-build ran it on R 4.5.2 for Windows under Wine. Still to do before submission: the PDF manual, and a build with Rtools and a full run on Windows itself.
+The main workflow was also run on macOS with R 4.6.2. A MinGW UCRT cross-build ran it on R 4.5.2 for Windows under Wine, and version 0.4.0 on Windows 11 with R 4.6.2, RStudio and ChatGPT. Still to do before submission: the PDF manual, and a build with Rtools on Windows.
 
 ## Interactive use
 

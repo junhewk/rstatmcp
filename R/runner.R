@@ -62,7 +62,8 @@ runner_environment <- function(output, work, platform) {
   env
 }
 
-worker_command <- function(work, output, platform, home, text, practice, korean_font) {
+worker_command <- function(work, output, platform, home, text, practice, korean_font,
+                           scope = text$all_rows) {
   asset <- system.file("runner.R", package = package_name(), mustWork = TRUE)
   if (!file.copy(asset, work)) {
     stop(simpleError(text$runner_start_failed))
@@ -70,6 +71,7 @@ worker_command <- function(work, output, platform, home, text, practice, korean_
   script <- file.path(work, "runner.R")
   settings <- c(text[if (practice) "practice_run_header" else "real_run_header"],
                 list(korean_font = korean_font))
+  if (!practice) settings$scope <- scope
   write_json_file(file.path(work, "settings.json"), settings, text)
   language <- if (identical(attr(text, "language"), "ko")) "ko" else "en"
   env <- c(runner_environment(output, work, platform), LANGUAGE = language)
@@ -113,7 +115,7 @@ worker_command <- function(work, output, platform, home, text, practice, korean_
 run_worker <- function(code, data, output, text, platform = desktop_platform(text),
                        home = os_home(list(platform = platform, text = text)),
                        practice = FALSE, allow_unsandboxed = FALSE, timeout = 45L,
-                       language = attr(text, "language")) {
+                       language = attr(text, "language"), scope = text$all_rows) {
   if (platform != "darwin" && !allow_unsandboxed) {
     stop(simpleError(text$sandbox_unavailable))
   }
@@ -123,7 +125,7 @@ run_worker <- function(code, data, output, text, platform = desktop_platform(tex
   on.exit(unlink(file.path(output, ".cache"), recursive = TRUE, expand = FALSE), add = TRUE)
   writeBin(charToRaw(enc2utf8(code)), file.path(work, "code.R"))
   korean_font <- needs_korean_font(code, data, language, platform)
-  command <- worker_command(work, output, platform, home, text, practice, korean_font)
+  command <- worker_command(work, output, platform, home, text, practice, korean_font, scope)
   if (platform == "win32") {
     previous <- setwd(work)
     on.exit(setwd(previous), add = TRUE, after = FALSE)
@@ -201,14 +203,14 @@ read_worker_output <- function(directory, text) {
   } else output
 }
 
-run_practice <- function(code, columns, text, platform = desktop_platform(text),
+run_practice <- function(code, dataset, text, platform = desktop_platform(text),
                          home = os_home(list(platform = platform, text = text)), timeout = 45L,
                          language = session_language()) {
   output <- tempfile("rstatmcp-practice-")
   ensure_directory(output, text)
   output <- normalize_directory(output)
   on.exit(unlink(output, recursive = TRUE, expand = FALSE))
-  result <- run_worker(code, make_practice_data(columns), output, text, platform, home,
+  result <- run_worker(code, make_practice_data(dataset), output, text, platform, home,
                        practice = TRUE, allow_unsandboxed = TRUE, timeout = timeout, language = language)
   if (!result$ok) result$output <- read_worker_output(output, text)
   result

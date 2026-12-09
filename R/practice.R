@@ -4,10 +4,10 @@ practice_data <- function() {
   text <- user_text()
   dataset <- read_dataset(queue_directory(), text)
   if (is.null(dataset)) stop(simpleError(text$practice_no_dataset))
-  make_practice_data(dataset$columns)
+  make_practice_data(dataset)
 }
 
-make_practice_data <- function(columns) {
+make_practice_data <- function(dataset) {
   # Use a local Park-Miller generator. Practice never changes R's RNG or .Random.seed.
   seed <- 2026
   uniform <- function(size) {
@@ -18,22 +18,42 @@ make_practice_data <- function(columns) {
     }
     values
   }
-  data <- data.frame(row.names = seq_len(200L))
+  size <- dataset$rows
+  columns <- dataset$columns
+  margins <- model_margins(columns)
+  drawn <- draw_model(dataset$model, margins, size, uniform)
+  names(drawn) <- names(margins)
+  data <- data.frame(row.names = seq_len(size))
+  first_date <- NULL
+  examples <- if (any(vapply(columns, function(column) column$type == "text", logical(1L)))) {
+    unlist(user_text(dataset$language)$practice_examples, use.names = FALSE)
+  }
   for (name in names(columns)) {
     column <- columns[[name]]
-    probabilities <- uniform(200L)
-    if (column$type == "category") {
-      levels <- unlist(column$categories, use.names = FALSE)
-      drawn <- factor(levels[1L + floor(length(levels) * probabilities)], levels = levels)
-    } else {
-      lower <- column$range[[1L]]
-      upper <- column$range[[2L]]
-      digits <- if (is.null(column$digits)) 0L else column$digits
-      drawn <- round((1 - probabilities) * lower + probabilities * upper, digits)
-      drawn <- pmin(upper, pmax(lower, drawn))
+    type <- column$type
+    if (type == "person") {
+      rows <- column$rows_per_person
+      data[[name]] <- rep(seq_len(ceiling(size / rows)), each = rows, length.out = size)
+      next
     }
-    drawn[order(uniform(200L))[1:4]] <- NA
-    data[[name]] <- drawn
+    values <- drawn[[name]]
+    if (type %in% c("ordered", "unordered")) {
+      levels <- unlist(column$categories, use.names = FALSE)
+      values <- factor(levels[values], levels = levels)
+    } else if (type == "text") {
+      values <- examples[1L + floor(length(examples) * uniform(size))]
+    } else if (type == "date") {
+      if (is.null(values)) values <- rep.int(NA_real_, size)
+      if (!is.null(first_date) && !is.null(dataset$confirmation_people)) {
+        values <- values + as.numeric(first_date)
+      }
+      values <- as.Date(values, origin = "1970-01-01")
+    }
+    missing <- max(0L, round(size * column$missing) - sum(is.na(values)))
+    available <- which(!is.na(values))
+    values[available[order(uniform(length(available)))][seq_len(missing)]] <- NA
+    data[[name]] <- values
+    if (type == "date" && is.null(first_date)) first_date <- values
   }
   data
 }
