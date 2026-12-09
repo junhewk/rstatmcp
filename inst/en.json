@@ -174,14 +174,15 @@
   "date_unavailable": "Some values could not be read as dates.",
   "person_unavailable": "There are no values to identify people.",
   "text_description": "This column holds text you cannot see.",
-  "person_description": "Rows with the same number belong to one person. Practice does not imitate similarity within a person.",
+  "person_description": "Rows with the same number belong to one person. Except for columns with one value per person, practice does not imitate similarity within a person.",
+  "fixed_description": "One value per person.",
   "practice_examples": [
     "No additional notes.",
     "Follow-up planned.",
     "Reviewed 3 items."
   ],
   "practice_notice": "R made invented people from rounded summaries and relationships learned from one half of the people. The AI can learn rough results, and review() can check them on the other half.",
-  "practice_small": "At least one half has fewer than 100 people. Practice uses 200 independent rows, and review() uses all rows.",
+  "practice_small": "At least one half has fewer than 100 people. Practice draws each column independently for 200 rows, and review() uses all rows.",
   "run_confirmation": "Run on the confirmation half (%d people)",
   "run_confirmation_log": "Run on the confirmation half",
   "run_all": "Run on all data",

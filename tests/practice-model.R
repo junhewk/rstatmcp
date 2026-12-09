@@ -87,6 +87,88 @@ check_dental <- function() {
 }
 check_dental()
 
+check_unchanged_draw <- function() {
+  # A 0.5.0 draw with correlated numbers and a three-level category.
+  number <- list(type = "number", knots = as.list(0:8), digits = 0L, missing = .125)
+  arm <- list(type = "unordered", categories = as.list(LETTERS[1:3]), cum = list(.25, .75, 1), missing = .125)
+  dataset <- list(rows = 8L, columns = list(age = number, outcome = number, arm = arm),
+                  model = list(correlations = as.list(c(1, .5, .5, 1)), shifts = list(as.list(rep(0, 6)))))
+  expected <- data.frame(age = c(0, 4, 6, 3, 4, 4, 3, NA),
+                         outcome = c(1, 5, 8, NA, 4, 2, 3, 2),
+                         arm = factor(c("B", "B", NA, "B", "C", "B", "B", "A"), levels = LETTERS[1:3]),
+                         row.names = seq_len(8L))
+  stopifnot(identical(ns$make_practice_data(dataset), expected))
+  dataset$columns$person_id <- list(type = "person", rows_per_person = 2L)
+  expected$person_id <- rep(1:4, each = 2L)
+  stopifnot(identical(ns$make_practice_data(dataset), expected))
+}
+check_unchanged_draw()
+
+check_fixed_draw <- function() {
+  set.seed(639L)
+  people <- rep(seq_len(300L), rep(1:4, 75L))
+  size <- length(people)
+  age <- rnorm(300L, 55, 9)[people]
+  treatment <- sample(rep(1:3, 100L))
+  hospital <- ifelse(runif(300L) < .55, treatment, sample.int(3L, 300L, replace = TRUE))
+  outcome <- .07 * (age - 55) + .9 * treatment[people] + .6 * hospital[people] + rnorm(size)
+  sex <- rep(sample(rep(c("F", "M"), 150L)), rep(1:4, 75L))
+  error <- which(duplicated(people))[[1L]]
+  sex[[error]] <- if (sex[[error]] == "F") "M" else "F"
+  surgery <- (as.Date("2010-01-01") + sample.int(3000L, 300L, replace = TRUE))[people]
+  visit <- surgery + sample(7:28, size, replace = TRUE)
+  surgery[people %% 5L == 0L] <- NA
+  visit[seq(4L, size, by = 17L)] <- NA
+  rare <- rep("off", size)
+  rare[seq(1L, size, by = 33L)] <- "on"
+  raw <- list(person_id = sprintf("person-%d", people), visit = format(visit), surgery = format(surgery),
+              age = sprintf("%.2f", age), sex = sex, pain = sample(c("low", "moderate", "high"), size, replace = TRUE),
+              hospital = paste0("H", hospital[people]), treatment = paste0("T", treatment[people]),
+              outcome = sprintf("%.4f", outcome), event = rare)
+  dataset <- ns$prepare_dataset(ns$inspect_data(raw, text), "fixed-test", text)
+  fixed <- c("surgery", "age", "sex", "hospital", "treatment")
+  stopifnot(!is.null(dataset$model), identical(dataset$date_anchor, "surgery"),
+            identical(names(which(ns$fixed_margins(dataset$columns))), fixed),
+            dataset$columns$visit$missing == round(mean(is.na(visit)), 2L))
+  seed <- .Random.seed
+  practice <- ns$make_practice_data(dataset)
+  stopifnot(identical(seed, .Random.seed), identical(names(practice), names(raw)))
+
+  constant <- function(values, person) all(lengths(lapply(split(values, person), unique)) == 1L)
+  for (name in fixed) stopifnot(constant(practice[[name]], practice$person_id))
+  stopifnot(!constant(practice$outcome, practice$person_id), !constant(practice$pain, practice$person_id))
+  first <- !duplicated(practice$person_id)
+  stopifnot(sum(is.na(practice$surgery[first])) == round(sum(first) * dataset$columns$surgery$missing))
+  interval <- as.numeric(practice$visit - practice$surgery)
+  stopifnot(any(!is.na(interval)), all(interval >= 7 & interval <= 28, na.rm = TRUE),
+            all(is.na(practice$visit[is.na(practice$surgery)])),
+            any(is.na(practice$visit[!is.na(practice$surgery)])))
+  association <- function(left, right) cor(left, right, method = "spearman", use = "complete.obs")
+  real <- ns$restore_dataset(raw, dataset$columns, text)
+  stopifnot(abs(association(practice$age, practice$outcome) - association(real$age, real$outcome)) < .20)
+  contrast <- function(outcome, group) diff(range(tapply(outcome, group, mean, na.rm = TRUE)))
+  for (name in c("hospital", "treatment")) {
+    difference <- contrast(practice$outcome, practice[[name]])
+    stopifnot(difference > .75, abs(difference - contrast(real$outcome, real[[name]])) < 1)
+  }
+  agreement <- function(data) mean(as.integer(data$hospital) == as.integer(data$treatment), na.rm = TRUE)
+  stopifnot(agreement(practice) > .50, abs(agreement(practice) - agreement(real)) < .17)
+  for (labels in list(text, ns$user_text("ko"), ai)) {
+    description <- ns$describe_snapshot(dataset, labels)
+    lines <- strsplit(description, "\n", fixed = TRUE)[[1L]]
+    stopifnot(identical(names(raw)[endsWith(lines, labels$fixed_description)], fixed))
+  }
+
+  small <- lapply(raw, "[", people <= 60L)
+  fallback <- ns$prepare_dataset(ns$inspect_data(small, text), "fixed-independent-test", text)
+  practice <- ns$make_practice_data(fallback)
+  stopifnot(is.null(fallback$model), nrow(practice) == 200L)
+  for (name in fixed) {
+    stopifnot(isTRUE(fallback$columns[[name]]$fixed), constant(practice[[name]], practice$person_id))
+  }
+}
+check_fixed_draw()
+
 set.seed(528L)
 candidates <- sprintf("PRIVATE_ID_%04d", 1:1200)
 hashed <- ns$exploration_rows(candidates)
@@ -248,6 +330,7 @@ hidden_profiles <- profiles
 hidden_profiles$person_id$hidden <- text$hidden_user
 hidden <- ns$prepare_dataset(ns$refresh_choices(hidden_profiles, text), "hidden-id-test", text)
 stopifnot(is.null(hidden$columns$person_id), hidden$confirmation_people == 237L,
+          !any(ns$fixed_margins(hidden$columns)),
           identical(ns$reload_data(path, hidden$columns, text, TRUE, hidden$person_key),
                     expected[names(hidden$columns)]))
 ns$clear_review_session(session)

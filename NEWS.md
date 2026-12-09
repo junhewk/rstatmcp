@@ -1,3 +1,8 @@
+# rstatmcp 0.5.1
+
+- Practice columns that are fixed per person share one value across that person's rows. A fixed date is preferred as the reference for date intervals.
+- Practice plots bring the RStudio Plots tab forward. After an AI figure with several panels, your next figure has its normal size again.
+
 # rstatmcp 0.5.0
 
 - Practice data models approximate pairwise relationships from an exploration half. `review()` can confirm a finding on the other half or run a planned analysis on all the data. With fewer than 100 people in either half, practice uses 200 independent rows and review uses all the data.

@@ -54,6 +54,40 @@ check_figures <- function() {
                        logical(1L))))
 }
 
+check_first_device <- function() {
+  stopifnot(grDevices::dev.cur() == 1L)
+  directory <- tempfile("practice-first-plot-")
+  stopifnot(dir.create(directory))
+  old_options <- options(device = function(...) {
+    grDevices::pdf(file.path(directory, "device.pdf"))
+    grDevices::dev.control(displaylist = "enable")
+  })
+  on.exit({
+    if (grDevices::dev.cur() != 1L) grDevices::dev.off()
+    options(old_options)
+    unlink(directory, recursive = TRUE)
+  })
+  # Use a PDF in place of the interactive device for the headless test.
+  with_plots <- package_ns$with_practice_plots
+  environment(with_plots) <- list2env(list(
+    normal_plot_device = function(id) identical(names(id), "pdf"),
+    copy_plot_png = function(plot, path, ...) file.create(path)
+  ), parent = package_ns)
+  result <- with_plots(directory, text, FALSE, {
+    graphics::par(mfrow = c(1, 2))
+    plot(1:3)
+    list(ok = TRUE)
+  })
+  stopifnot(result$ok, length(result$plots) == 1L, identical(graphics::par("mfrow"), c(1L, 1L)))
+
+  graphics::par(mfrow = c(2, 1))
+  with_plots(directory, text, FALSE, {
+    graphics::par(mfrow = c(1, 2))
+    list(ok = TRUE)
+  })
+  stopifnot(identical(graphics::par("mfrow"), c(2L, 1L)))
+}
+
 check_practice <- function() {
   root <- tempfile("live-practice-")
   stopifnot(dir.create(root))
@@ -238,4 +272,5 @@ check_practice <- function() {
 }
 
 check_figures()
+check_first_device()
 check_practice()

@@ -26,7 +26,9 @@ approximate pairwise relationships from the exploration half. When a
 person ID is available, each person's rows stay together even if the
 person number is hidden. Use \code{\link{review}} to check
 practice findings on the confirmation half. If either half has fewer than
-100 people, R uses independent practice rows and reviews all the data.
+100 people, R draws practice columns independently and reviews all the
+data. When a person number is shown, the preview identifies columns that
+use one value per person.
 
 The next practice call prepares a new \code{data} object using
 \code{\link{practice_data}} after you change the dataset.

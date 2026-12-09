@@ -14,7 +14,9 @@ On Windows, quit Claude and ChatGPT before updating the package.
 
 In RStudio, use `connect()` to install the local connection for ChatGPT Work or Claude Cowork. When connecting to ChatGPT, confirm the update to `~/.agents/plugins/marketplace.json`. If the plugin is already installed and its tools fail, choose Uninstall from the "..." menu and then Install. Use `add_data()` to choose a CSV and save the columns and types you want to use. Ask the app to call `describe_data` and practice an analysis.
 
-R draws invented people from rounded summaries. It estimates pairwise relationships from one half of the people. The AI can learn rough results. Use `review()` to check a practice finding on the other half or to run an analysis planned before practice on all the data. If either half has fewer than 100 people, practice uses 200 independent rows and real runs use all the data.
+R draws invented people from rounded summaries. It estimates pairwise relationships from one half of the people. The AI can learn rough results. Use `review()` to check a practice finding on the other half or to run an analysis planned before practice on all the data. If either half has fewer than 100 people, practice draws each column independently for 200 rows and real runs use all the data.
+
+When you show a person number for repeated rows, practice data keeps one value per person for columns marked that way in the preview.
 
 Use the registered `rstatmcp` tools in the app. Saving with `add_data()` starts a local socket listener and allows AI practice code to run and create variables in that R session. Results are saved under `~/rstatmcp-results`, with practice files in `practice` and review history in `log.csv`. Use `practice_data()` to get the simulated data yourself.
 

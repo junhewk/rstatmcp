@@ -47,18 +47,31 @@ plot_drawing <- function(plot) {
   Filter(draws, display)
 }
 
+normal_plot_device <- function(id) grDevices::dev.interactive() || identical(names(id), "RStudioGD")
+
+default_plot_parameters <- function() {
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off())
+  parameters <- graphics::par(no.readonly = TRUE)
+  parameters[setdiff(names(parameters), c("fig", "fin", "mai", "omi", "omd", "pin", "plt", "usr", "bg", "ps"))]
+}
+
 with_practice_plots <- function(directory, text, korean_font, expr) {
   darwin <- identical(Sys.info()[["sysname"]], "Darwin")
   original <- grDevices::dev.cur()
   devices <- grDevices::dev.list()
   normal <- integer()
   parameters <- baseline <- list()
+  rstudio_plot <- FALSE
   hooks <- c("before.plot.new", "plot.new", "before.grid.newpage", "grid.newpage")
   previous_hooks <- lapply(hooks, getHook)
   on.exit(suspendInterrupts({
     for (index in seq_along(hooks)) setHook(hooks[[index]], previous_hooks[[index]], action = "replace")
     for (id in setdiff(grDevices::dev.list(), c(devices, normal))) {
       try(suppressWarnings(grDevices::dev.off(id)), silent = TRUE)
+    }
+    if (length(normal) && normal %in% grDevices::dev.list()) {
+      parameters[[as.character(normal)]] <- default_plot_parameters()
     }
     for (key in names(parameters)) {
       id <- as.integer(key)
@@ -71,6 +84,11 @@ with_practice_plots <- function(directory, text, korean_font, expr) {
       }
     }
     if (original %in% grDevices::dev.list()) grDevices::dev.set(original)
+    if (rstudio_plot) {
+      try(get(".rs.api.executeCommand", as.environment("tools:rstudio"))(
+        "activatePlots", quiet = TRUE
+      ), silent = TRUE)
+    }
   }))
   for (id in devices) {
     grDevices::dev.set(id)
@@ -85,11 +103,9 @@ with_practice_plots <- function(directory, text, korean_font, expr) {
   plots <- character()
   number <- 0L
   remember_normal <- function(id) {
-    if (original == 1L && !length(normal) &&
-        (grDevices::dev.interactive() || identical(names(id), "RStudioGD"))) {
+    if (original == 1L && !length(normal) && normal_plot_device(id)) {
       # The Plots pane may open its first device during this run.
       normal <<- id
-      parameters[[as.character(id)]] <<- graphics::par(no.readonly = TRUE)
     }
   }
   save_page <- function() {
@@ -99,6 +115,7 @@ with_practice_plots <- function(directory, text, korean_font, expr) {
     plot <- tryCatch(grDevices::recordPlot(), error = function(error) NULL)
     drawing <- plot_drawing(plot)
     if (!length(drawing) || identical(drawing, baseline[[key]])) return(invisible(NULL))
+    if (identical(names(id), "RStudioGD")) rstudio_plot <<- TRUE
     remember_normal(id)
     baseline[[key]] <<- drawing
     next_number <- number + 1L

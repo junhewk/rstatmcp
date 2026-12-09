@@ -34,6 +34,24 @@ count_people <- function(codes, people, bins) {
   tabulate(pairs$code, nbins = bins)
 }
 
+fixed_per_person <- function(values, people) {
+  present <- !is.na(values)
+  values <- values[present]
+  people <- people[present]
+  counts <- tabulate(people)
+  repeats <- table(counts[counts >= 2L])
+  shares <- tabulate(match(values, unique(values))) / length(values)
+  expected <- sum(repeats * vapply(as.integer(names(repeats)), function(size) {
+    1 - sum(shares^size)
+  }, numeric(1L)))
+  observed <- length(unique(people[values != values[match(people, people)]]))
+  expected >= 10 && observed <= .05 * expected
+}
+
+fixed_margins <- function(margins) {
+  vapply(margins, function(margin) isTRUE(margin$fixed), logical(1L))
+}
+
 draw_margin <- function(margin, normal) {
   probability <- stats::pnorm(normal)
   if (is.null(margin$knots)) {
@@ -174,55 +192,126 @@ positive_covariance <- function(covariance, minimum) {
   parts$vectors %*% (pmax(parts$values, minimum) * t(parts$vectors))
 }
 
-draw_model <- function(model, margins, size, uniform) {
+category_shares <- function(margin) diff(c(0, unlist(margin$cum)))
+
+centered_shifts <- function(shifts, shares, dimension) {
+  available <- shares > 0
+  means <- matrix(unlist(shifts), length(shares), dimension)[available, , drop = FALSE]
+  sweep(means, 2L, colSums(shares[available] * means))
+}
+
+draw_group <- function(index, margins, model, drawn, rows, uniform, latent = NULL, correlation = NULL) {
+  size <- length(rows)
+  shares <- category_shares(margins[[index]])
+  available <- which(shares > 0)
+  if (length(available) == 1L) return(rep.int(available, size))
+
+  probability <- shares[available]
+  logits <- matrix(log(probability), size, length(available), byrow = TRUE)
+  if (!is.null(latent)) {
+    means <- centered_shifts(model$shifts[[index]], shares, ncol(latent))
+    covariance <- positive_covariance(correlation - crossprod(sqrt(probability) * means), .05)
+    coefficients <- means %*% solve(covariance)
+    logits <- logits + latent %*% t(coefficients) -
+      matrix(rowSums(coefficients * means) / 2, size, length(available), byrow = TRUE)
+  }
+  for (earlier in which(!vapply(drawn, is.null, logical(1L)))) {
+    left <- min(earlier, index)
+    right <- max(earlier, index)
+    tie <- matrix(unlist(model$ties[[paste(left, right)]]), nrow = length(margins[[left]]$cum))
+    if (earlier > index) tie <- t(tie)
+    logits <- logits + tie[drawn[[earlier]][rows], available, drop = FALSE]
+  }
+
+  weights <- exp(logits - apply(logits, 1L, max))
+  weights <- weights / rowSums(weights)
+  # Balance the fitted probabilities against the saved category shares.
+  for (iteration in seq_len(5L)) {
+    weights <- sweep(weights, 2L, probability / colMeans(weights), "*")
+    weights <- weights / rowSums(weights)
+  }
+  cumulative <- t(apply(weights, 1L, cumsum))[, -ncol(weights), drop = FALSE]
+  available[1L + rowSums(uniform(size) > cumulative)]
+}
+
+fixed_group_effects <- function(model, margins, drawn, groups, correlation) {
+  design <- moments <- vector("list", length(groups))
+  for (position in seq_along(groups)) {
+    index <- groups[[position]]
+    shares <- category_shares(margins[[index]])
+    available <- which(shares > 0)
+    probability <- shares[available]
+    design[[position]] <- sweep(outer(drawn[[index]], available, `==`), 2L, probability, "-")
+    moments[[position]] <- probability * centered_shifts(model$shifts[[index]], shares, ncol(correlation))
+  }
+  design <- do.call(cbind, design)
+  covariance <- crossprod(design) / nrow(design)
+  parts <- eigen(covariance, symmetric = TRUE)
+  keep <- parts$values >= 1e-8
+  inverse <- numeric(length(keep))
+  inverse[keep] <- 1 / parts$values[keep]
+  coefficients <- parts$vectors %*% (inverse * crossprod(parts$vectors, do.call(rbind, moments)))
+  list(mean = design %*% coefficients,
+       covariance = correlation - crossprod(coefficients, covariance %*% coefficients))
+}
+
+draw_model <- function(model, margins, size, uniform, people = NULL) {
   normal <- function(count) stats::qnorm(uniform(count))
-  if (is.null(model)) return(lapply(margins, function(margin) draw_margin(margin, normal(size))))
+  fixed <- fixed_margins(margins)
+  first <- match(people, people)
+  if (is.null(model)) {
+    drawn <- lapply(margins, function(margin) draw_margin(margin, normal(size)))
+    drawn[fixed] <- lapply(drawn[fixed], function(values) values[first])
+    return(drawn)
+  }
 
   unordered <- which(vapply(margins, function(margin) margin$type == "unordered", logical(1L)))
   other <- setdiff(seq_along(margins), unordered)
+  groups <- margins[unordered]
+  group_draws <- vector("list", length(groups))
+  fixed_groups <- which(fixed[unordered])
+  if (length(fixed_groups)) {
+    rows <- which(!duplicated(people))
+    person_index <- match(people, people[rows])
+    for (index in fixed_groups) {
+      group_draws[[index]] <- draw_group(index, groups, model, group_draws, rows, uniform)[person_index]
+    }
+  }
+
   dimension <- length(other)
+  correlation <- latent <- NULL
   drawn <- vector("list", length(margins))
   if (dimension) {
     correlation <- matrix(unlist(model$correlations), dimension, dimension)
     correlation <- stats::cov2cor(positive_covariance(correlation, .02))
-    latent <- matrix(normal(size * dimension), size, dimension) %*% chol(correlation)
+    noise <- matrix(normal(size * dimension), size, dimension)
+    if (any(fixed)) {
+      effects <- if (length(fixed_groups)) fixed_group_effects(model, groups, group_draws, fixed_groups, correlation)
+      covariance <- positive_covariance(if (is.null(effects)) correlation else effects$covariance, .05)
+      constant <- which(fixed[other])
+      priority <- c(constant, which(!fixed[other]))
+      leading <- seq_along(constant)
+      noise[, leading] <- noise[first, leading, drop = FALSE]
+      latent <- (noise %*% chol(covariance[priority, priority, drop = FALSE]))[, order(priority), drop = FALSE]
+      if (!is.null(effects)) latent <- effects$mean + latent
+      # Preserve exact ties for ranking after matrix multiplication.
+      latent[, constant] <- latent[first, constant, drop = FALSE]
+      if (!is.null(effects)) {
+        for (index in seq_len(dimension)) {
+          latent[, index] <- stats::qnorm((rank(latent[, index]) - .5) / size)
+        }
+      }
+    } else {
+      latent <- noise %*% chol(correlation)
+    }
     for (index in seq_along(other)) {
       drawn[[other[[index]]]] <- draw_margin(margins[[other[[index]]]], latent[, index])
     }
   }
-
-  for (index in seq_along(unordered)) {
-    column <- unordered[[index]]
-    shares <- diff(c(0, unlist(margins[[column]]$cum)))
-    available <- which(shares > 0)
-    if (length(available) == 1L) {
-      drawn[[column]] <- rep.int(available, size)
-      next
-    }
-    probability <- shares[available]
-    logits <- matrix(log(probability), size, length(available), byrow = TRUE)
-    if (dimension) {
-      means <- matrix(unlist(model$shifts[[index]]), length(shares), dimension)[available, , drop = FALSE]
-      means <- sweep(means, 2L, colSums(probability * means))
-      covariance <- positive_covariance(correlation - crossprod(sqrt(probability) * means), .05)
-      coefficients <- means %*% solve(covariance)
-      logits <- logits + latent %*% t(coefficients) -
-        matrix(rowSums(coefficients * means) / 2, size, length(available), byrow = TRUE)
-    }
-    for (earlier in seq_len(index - 1L)) {
-      tie <- matrix(unlist(model$ties[[paste(earlier, index)]]), ncol = length(shares))
-      logits <- logits + tie[drawn[[unordered[[earlier]]]], available, drop = FALSE]
-    }
-
-    weights <- exp(logits - apply(logits, 1L, max))
-    weights <- weights / rowSums(weights)
-    # Balance the fitted probabilities against the saved category shares.
-    for (iteration in seq_len(5L)) {
-      weights <- sweep(weights, 2L, probability / colMeans(weights), "*")
-      weights <- weights / rowSums(weights)
-    }
-    cumulative <- t(apply(weights, 1L, cumsum))[, -ncol(weights), drop = FALSE]
-    drawn[[column]] <- available[1L + rowSums(uniform(size) > cumulative)]
+  rows <- seq_len(size)
+  for (index in which(!fixed[unordered])) {
+    group_draws[[index]] <- draw_group(index, groups, model, group_draws, rows, uniform, latent, correlation)
   }
+  drawn[unordered] <- group_draws
   drawn
 }

@@ -12,6 +12,8 @@ Recreates the simulated practice data for the dataset selected with
 The generator uses rounded summaries to draw invented people. It
 approximates pairwise relationships learned from the exploration half.
 If either half has fewer than 100 people, it draws columns independently.
+When person numbers are shown, columns marked as fixed per person use
+one value per person and are missing for whole people.
 R's random-number generator state stays unchanged. The original CSV and
 the encrypted copy stay closed.
 

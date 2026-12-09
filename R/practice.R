@@ -21,22 +21,30 @@ make_practice_data <- function(dataset) {
   size <- dataset$rows
   columns <- dataset$columns
   margins <- model_margins(columns)
-  drawn <- draw_model(dataset$model, margins, size, uniform)
+  person <- person_column(columns)
+  people <- if (length(person)) {
+    rows <- columns[[person]]$rows_per_person
+    rep(seq_len(ceiling(size / rows)), each = rows, length.out = size)
+  }
+  drawn <- draw_model(dataset$model, margins, size, uniform, people)
   names(drawn) <- names(margins)
   data <- data.frame(row.names = seq_len(size))
   first_date <- NULL
   examples <- if (any(vapply(columns, function(column) column$type == "text", logical(1L)))) {
     unlist(user_text(dataset$language)$practice_examples, use.names = FALSE)
   }
-  for (name in names(columns)) {
+  column_order <- names(columns)
+  anchor <- dataset$date_anchor
+  if (!is.null(anchor)) column_order <- c(anchor, setdiff(column_order, anchor))
+  for (name in column_order) {
     column <- columns[[name]]
     type <- column$type
     if (type == "person") {
-      rows <- column$rows_per_person
-      data[[name]] <- rep(seq_len(ceiling(size / rows)), each = rows, length.out = size)
+      data[[name]] <- people
       next
     }
     values <- drawn[[name]]
+    interval <- type == "date" && !is.null(first_date) && !is.null(dataset$confirmation_people)
     if (type %in% c("ordered", "unordered")) {
       levels <- unlist(column$categories, use.names = FALSE)
       values <- factor(levels[values], levels = levels)
@@ -44,17 +52,23 @@ make_practice_data <- function(dataset) {
       values <- examples[1L + floor(length(examples) * uniform(size))]
     } else if (type == "date") {
       if (is.null(values)) values <- rep.int(NA_real_, size)
-      if (!is.null(first_date) && !is.null(dataset$confirmation_people)) {
-        values <- values + as.numeric(first_date)
-      }
       values <- as.Date(values, origin = "1970-01-01")
     }
-    missing <- max(0L, round(size * column$missing) - sum(is.na(values)))
-    available <- which(!is.na(values))
-    values[available[order(uniform(length(available)))][seq_len(missing)]] <- NA
+    if (isTRUE(column$fixed)) {
+      available <- unique(people[!is.na(values)])
+      missing <- round(length(available) * column$missing)
+      absent <- available[order(uniform(length(available)))][seq_len(missing)]
+      values[people %in% absent] <- NA
+    } else {
+      missing <- max(0L, round(size * column$missing) - sum(is.na(values)))
+      available <- which(!is.na(values))
+      values[available[order(uniform(length(available)))][seq_len(missing)]] <- NA
+    }
+    if (interval) values <- values + as.numeric(first_date)
     data[[name]] <- values
     if (type == "date" && is.null(first_date)) first_date <- values
   }
+  if (!is.null(anchor)) data <- data[names(columns)]
   data
 }
 

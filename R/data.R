@@ -253,11 +253,16 @@ prepare_dataset <- function(profiles, id = basename(tempfile("dataset-")), text 
   related <- length(unique(people[exploration])) >= 100L && confirmation_people >= 100L
 
   values <- lapply(shown, "[[", "values")
+  has_person <- length(person_column(columns)) > 0L
   dates <- names(columns)[vapply(columns, function(column) column$type == "date", logical(1L))]
+  date_anchor <- NULL
   if (related && length(dates) > 1L) {
-    anchor <- values[[dates[[1L]]]]
-    anchor_bounds <- range(unlist(columns[[dates[[1L]]]]$knots, use.names = FALSE))
-    for (name in dates[-1L]) {
+    fixed_dates <- if (has_person) dates[vapply(values[dates], fixed_per_person, logical(1L), people = people)]
+    anchor_name <- c(fixed_dates, dates)[[1L]]
+    if (anchor_name != dates[[1L]]) date_anchor <- anchor_name
+    anchor <- values[[anchor_name]]
+    anchor_bounds <- range(unlist(columns[[anchor_name]]$knots, use.names = FALSE))
+    for (name in setdiff(dates, anchor_name)) {
       values[[name]] <- values[[name]] - anchor
       knots <- number_knots(values[[name]], people, minimum_step = 1)
       columns[[name]]$knots <- if (!is.null(knots)) as.list(knots)
@@ -268,7 +273,8 @@ prepare_dataset <- function(profiles, id = basename(tempfile("dataset-")), text 
     column <- columns[[name]]
     if (column$type == "person") next
     observed <- values[[name]]
-    column$missing <- max(.02, round(mean(is.na(observed)), 2L))
+    # A later date is missing on its own or because the first date is.
+    column$missing <- max(.02, round(mean(is.na(shown[[name]]$values)), 2L))
     if (column$type %in% c("ordered", "unordered")) {
       codes <- match(observed, unlist(column$categories, use.names = FALSE))
       column$cum <- as.list(round(cumsum(tabulate(codes, length(column$categories))) / sum(!is.na(codes)), 2L))
@@ -277,12 +283,18 @@ prepare_dataset <- function(profiles, id = basename(tempfile("dataset-")), text 
     columns[[name]] <- column
   }
   margins <- model_margins(columns)
+  if (has_person) {
+    for (name in names(margins)) {
+      if (fixed_per_person(values[[name]], people)) columns[[name]]$fixed <- TRUE
+    }
+  }
   model <- if (related && length(margins)) {
     fit_model(lapply(values[names(margins)], function(value) value[exploration]), margins, people[exploration])
   }
   list(id = id, columns = columns, model = model, confirmation_people = if (related) confirmation_people,
        rows = if (related) min(2000L, signif(sum(exploration), 2L)) else 200L,
        person_key = if (length(person_key)) person_key,
+       date_anchor = date_anchor,
        language = attr(text, "language"))
 }
 
@@ -366,6 +378,8 @@ describe_snapshot <- function(snapshot, text) {
     }
     paste0(heading, ", ", text$practice_range, " ", paste(bounds, collapse = "~"))
   }, character(1L))
+  fixed <- fixed_margins(columns)
+  if (any(fixed)) descriptions[fixed] <- paste0(descriptions[fixed], ". ", text$fixed_description)
   paste(descriptions, collapse = "\n")
 }
 
