@@ -23,6 +23,28 @@ the AI's work in RStudio right away.
 For Korean documentation, see
 [README_ko.md](https://github.com/junhewk/rstatmcp/blob/main/README_ko.md).
 
+## Why not `mcptools` and `dataganger`?
+
+Installing `mcptools` and `dataganger` together does not give this workflow.
+Neither package links the AI's practice on invented data to a run on the real
+data that you approve:
+
+| | `mcptools` | `dataganger` | `rstatmcp` |
+|---|---|---|---|
+| Connection to ChatGPT or Claude | MCP server run by R | None; the AI gets files | MCP server compiled from C++ |
+| Data the AI analyzes | Real objects in your R session | A synthetic file; with `synthpop`, a synthetic row can repeat a real one, which it flags | Practice data drawn from rounded summaries; no real row is copied |
+| The AI's code and output | Returned to the AI only | Run inside the AI app | Shown in the RStudio console and Plots tab |
+| Original data | Open to tools that run in your session | The AI names the original file to regenerate the synthetic data; a guide tells it not to read the file | An encrypted copy for the session; R removes the real data from memory, and the file's name and location never reach the AI |
+| Analysis on the real data | The AI runs it and sees the results | You run it yourself | R runs it after you approve it in `review()`; results stay on your computer |
+
+`install.packages("dataganger")` does not install `synthpop`. `dataganger`
+lists it only as a suggested package and uses a simpler internal engine
+without it.
+
+The C++ server starts without loading R. It passes the AI's calls to the
+RStudio session you already have open, over a local socket with a random
+token, so the AI's work appears where you work.
+
 ## Installation
 
 `rstatmcp` is not on CRAN yet. Install the development version from GitHub.
