@@ -65,7 +65,7 @@ replies <- discovery$messages
 hello <- replies[[1L]]$result
 stopifnot(length(replies) == 10L,
           identical(hello$protocolVersion, "2024-11-05"),
-          identical(hello$serverInfo, list(name = "rstatmcp", version = "0.5.3")),
+          identical(hello$serverInfo, list(name = "rstatmcp", version = "0.5.4")),
           identical(hello$capabilities$tools, ns$empty_object()),
           grepl(ai$language_rule, hello$instructions, fixed = TRUE),
           identical(replies[[2L]]$result$tools, ai$tools),

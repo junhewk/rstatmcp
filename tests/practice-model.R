@@ -45,6 +45,33 @@ check_order <- function() {
 }
 check_order()
 
+check_two_categories <- function() {
+  sex <- rep(c("F", "M"), 60L)
+  show <- function(choice) {
+    replies <- c(if (choice) "1", "")
+    read <- function(prompt) {
+      reply <- replies[[1L]]
+      replies <<- replies[-1L]
+      reply
+    }
+    menu <- function(choices, title) if (missing(title)) 1L else choice
+    console <- utils::capture.output({
+      dataset <- ns$choose_columns(ns$inspect_data(list(sex = sex), text), "two-test", text, menu, read)
+    })
+    list(list = utils::tail(grep("^ 1 ", console, value = TRUE), 1L),
+         description = ns$describe_snapshot(dataset, ai), data = ns$make_practice_data(dataset))
+  }
+  automatic <- show(0L)
+  ordered <- show(2L)
+  unordered <- show(3L)
+  stopifnot(endsWith(automatic$list, paste0("sex  ", text$types$category)),
+            endsWith(ordered$list, paste0("sex  ", text$types$ordered)),
+            endsWith(unordered$list, paste0("sex  ", text$types$unordered)),
+            startsWith(unordered$description, paste("sex:", ai$types$unordered)),
+            identical(automatic$data, ordered$data), identical(automatic$data, unordered$data))
+}
+check_two_categories()
+
 check_dental <- function() {
   tooth <- "\uce58\uc544\ubc88\ud638"
   patient <- "\ud658\uc790\ubc88\ud638"

@@ -152,8 +152,10 @@ column_choice <- function(profile, text, people) {
   values <- profile$values
   if (type %in% c("ordered", "unordered")) {
     choice <- category_choice(values, people, type, profile$order, text)
-    if (!isTRUE(profile$chosen) && length(choice$metadata$categories) == 2L) {
+    # Order means nothing with two categories, so the chosen type is only a label.
+    if (length(choice$metadata$categories) == 2L) {
       choice$metadata$type <- "ordered"
+      if (isTRUE(profile$chosen)) choice$metadata$label <- type
     }
     return(choice)
   }
@@ -353,7 +355,7 @@ display_label <- function(value, quoted = FALSE) {
 
 column_type_label <- function(column, text) {
   type <- if (length(column$categories) == 2L) "category" else column$type
-  text$types[[type]]
+  text$types[[if (is.null(column$label)) type else column$label]]
 }
 
 describe_snapshot <- function(snapshot, text) {

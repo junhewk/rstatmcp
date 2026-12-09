@@ -1,3 +1,7 @@
+# rstatmcp 0.5.4
+
+- `add_data()` shows the type you choose for a column with two categories. The list kept showing "category" before.
+
 # rstatmcp 0.5.3
 
 - When person numbers are shown, practice data approximates how alike one person's rows are for numeric, ordered, and date columns.
