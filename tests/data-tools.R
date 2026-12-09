@@ -18,7 +18,7 @@ lines <- strsplit(described, "\n", fixed = TRUE)[[1L]]
 stopifnot(length(lines) == 4L,
           identical(lines[1:3], c(
             paste0("glucose: ", text$types$number, ", ", text$practice_range, " 80~130"),
-            paste("sex:", text$types$category, '"1", "2"'),
+            paste("sex:", text$types$binary, '"1", "2"'),
             paste0("visit: ", text$types$date, ", ", text$practice_range, " 1990~2020")
           )),
           startsWith(lines[[4L]], "flag\\nfake\\u2028\\rx\\u0085:"),

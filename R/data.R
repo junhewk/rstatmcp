@@ -152,11 +152,8 @@ column_choice <- function(profile, text, people) {
   values <- profile$values
   if (type %in% c("ordered", "unordered")) {
     choice <- category_choice(values, people, type, profile$order, text)
-    # Order means nothing with two categories, so the chosen type is only a label.
-    if (length(choice$metadata$categories) == 2L) {
-      choice$metadata$type <- "ordered"
-      if (isTRUE(profile$chosen)) choice$metadata$label <- type
-    }
+    # Order means nothing with two categories. The ordered model draws them best.
+    if (length(choice$metadata$categories) == 2L) choice$metadata$type <- "ordered"
     return(choice)
   }
   if (type == "person") {
@@ -354,8 +351,14 @@ display_label <- function(value, quoted = FALSE) {
 }
 
 column_type_label <- function(column, text) {
-  type <- if (length(column$categories) == 2L) "category" else column$type
-  text$types[[if (is.null(column$label)) type else column$label]]
+  text$types[[if (length(column$categories) == 2L) "binary" else column$type]]
+}
+
+available_types <- function(profiles, index, text) {
+  people <- person_numbers(lapply(profiles, "[[", "values"), split_column(profiles))
+  choice <- category_choice(profiles[[index]]$values, people, "unordered", NULL, text)
+  categories <- if (length(choice$metadata$categories) == 2L) "binary" else c("ordered", "unordered")
+  c("number", categories, "date", "text", "person")
 }
 
 describe_snapshot <- function(snapshot, text) {
@@ -400,7 +403,9 @@ show_choices <- function(profiles, text) {
   labels <- vapply(names(profiles), display_label, character(1L))
   hidden <- vapply(choices, function(choice) !is.null(choice$reason), logical(1L))
   status <- paste0("[", ifelse(hidden, text$column_hidden, text$column_shown), "]")
-  types <- vapply(choices, function(choice) column_type_label(choice$metadata, text), character(1L))
+  types <- vapply(profiles, function(profile) {
+    if (is.null(profile$hidden)) column_type_label(profile$choice$metadata, text) else ""
+  }, character(1L))
   lines <- paste(format(seq_along(profiles), width = 2L), pad_display(status),
                  pad_display(labels), pad_display(types), sep = "  ")
   for (index in seq_along(profiles)) {
@@ -460,8 +465,6 @@ category_order <- function(levels, text, read) {
 }
 
 choose_columns <- function(profiles, id, text, menu = utils::menu, read = readline) {
-  types <- c("number", "ordered", "unordered", "date", "text", "person")
-  choices <- c(unlist(text$column_choices[types], use.names = FALSE), text$hide_column)
   repeat {
     show_choices(profiles, text)
     answer <- trimws(read(text$choose_column))
@@ -471,6 +474,8 @@ choose_columns <- function(profiles, id, text, menu = utils::menu, read = readli
         cat(text$invalid_column, "\n")
         next
       }
+      types <- available_types(profiles, index, text)
+      choices <- c(unlist(text$types[types], use.names = FALSE), text$hide_column)
       choice <- menu(choices, title = display_label(names(profiles)[[index]]))
       if (choice == 0L) next
       if (choice == length(choices)) {
@@ -481,8 +486,7 @@ choose_columns <- function(profiles, id, text, menu = utils::menu, read = readli
       if (nchar(names(profiles)[[index]]) > 60L) next
       type <- types[[choice]]
       profile <- profiles[[index]]
-      profile$type <- type
-      profile$chosen <- TRUE
+      profile$type <- if (type == "binary") "unordered" else type
       profile$hidden <- NULL
       profile$split <- NULL
       if (type == "person" && any(!is.na(profile$values))) {

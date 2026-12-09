@@ -49,9 +49,9 @@
   "error_prefix": "Error: ",
   "types": {
     "number": "numeric",
-    "category": "category",
-    "ordered": "ordered category",
-    "unordered": "unordered category",
+    "binary": "binary",
+    "ordered": "ordinal",
+    "unordered": "nominal",
     "date": "date",
     "text": "text",
     "person": "person number"
@@ -198,7 +198,7 @@
   ],
   "text_description": "This column holds text you cannot see.",
   "person_description": "Rows with the same number belong to one person. Except for columns with one value per person, practice does not imitate similarity within a person.",
-  "person_description_related": "Rows with the same number belong to one person. Practice roughly imitates how alike one person's rows are, except in unordered categories.",
+  "person_description_related": "Rows with the same number belong to one person. Practice roughly imitates how alike one person's rows are, except in nominal columns.",
   "fixed_description": "One value per person.",
   "practice_relationships": "Practice rows are invented people. Pairwise relationships are approximate. Interactions and curved relationships are missing. A finding is a lead until review() confirms it on people not used for practice.",
   "practice_independent": "Practice rows are invented and the columns are independent. Practice findings mean nothing for the real data."

@@ -77,10 +77,10 @@
   "csv_too_small": "자료가 30행 미만입니다. 30행 이상의 CSV를 고르세요.",
   "column_prefix": "열",
   "types": {
-    "number": "숫자",
-    "category": "범주",
-    "ordered": "순서가 있는 범주",
-    "unordered": "순서가 없는 범주",
+    "number": "수치형",
+    "binary": "이분형",
+    "ordered": "순서형",
+    "unordered": "명목형",
     "date": "날짜",
     "text": "텍스트",
     "person": "사람 번호"
@@ -162,21 +162,13 @@
   "practice_no_dataset": "먼저 add_data()로 자료를 저장하세요.",
   "warning_prefix": "경고: ",
   "error_prefix": "오류: ",
-  "column_choices": {
-    "number": "숫자",
-    "ordered": "순서가 있는 범주",
-    "unordered": "순서가 없는 범주",
-    "date": "날짜",
-    "text": "텍스트",
-    "person": "사람 번호"
-  },
   "order_categories": "낮은 범주부터 번호를 입력하세요. 순서를 유지하려면 Enter를 누르세요. ",
   "invalid_order": "각 범주 번호를 한 번씩 입력하세요.",
   "date_unavailable": "일부 값을 날짜로 읽을 수 없습니다.",
   "person_unavailable": "사람을 구분할 값이 없습니다.",
   "text_description": "AI가 볼 수 없는 텍스트가 들어 있습니다.",
   "person_description": "번호가 같은 행은 한 사람의 자료입니다. 사람마다 값이 하나인 열 말고는, 연습 자료가 같은 사람의 행이 닮는 정도를 반영하지 않습니다.",
-  "person_description_related": "번호가 같은 행은 한 사람의 자료입니다. 연습 자료는 같은 사람의 행이 닮는 정도를 대략 반영합니다. 순서가 없는 범주는 반영하지 않습니다.",
+  "person_description_related": "번호가 같은 행은 한 사람의 자료입니다. 연습 자료는 같은 사람의 행이 닮는 정도를 대략 반영합니다. 명목형 열은 반영하지 않습니다.",
   "fixed_description": "사람마다 값이 하나입니다.",
   "practice_examples": [
     "추가 기록이 없습니다.",

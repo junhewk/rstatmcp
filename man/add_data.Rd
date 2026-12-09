@@ -7,9 +7,8 @@ add_data()
 \description{
 Opens a file chooser for a CSV in an interactive R session. Choose the
 columns and types to use, then check the description and practice rows
-before saving. The available types include numbers, ordered and unordered
-categories, dates, text, and person numbers for repeated rows. You can
-also hide a column.
+before saving. The available types are numeric, binary, ordinal, nominal,
+date, text, and person number for repeated rows. You can also hide a column.
 }
 \details{
 Saving starts a local socket listener and allows the AI to run practice

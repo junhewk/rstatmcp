@@ -1,3 +1,7 @@
+# rstatmcp 0.5.5
+
+- Column types are now called numeric, binary, ordinal, and nominal. `add_data()` offers binary for a column with two categories, and ordinal or nominal for the others.
+
 # rstatmcp 0.5.4
 
 - `add_data()` shows the type you choose for a column with two categories. The list kept showing "category" before.

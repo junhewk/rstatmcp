@@ -23,7 +23,7 @@ check_order <- function() {
   }
   menu <- function(choices, title) {
     if (missing(title)) return(1L)
-    stopifnot(identical(choices, c(unlist(text$column_choices, use.names = FALSE), text$hide_column)))
+    stopifnot(identical(choices, c("numeric", "ordinal", "nominal", "date", "text", "person number", "Hide column")))
     switch(title, grade = 2L, visit_group = 6L, 7L)
   }
   console <- utils::capture.output(dataset <- ns$choose_columns(profiles, "order-test", text, menu, read))
@@ -46,29 +46,26 @@ check_order <- function() {
 check_order()
 
 check_two_categories <- function() {
-  sex <- rep(c("F", "M"), 60L)
-  show <- function(choice) {
-    replies <- c(if (choice) "1", "")
-    read <- function(prompt) {
-      reply <- replies[[1L]]
-      replies <<- replies[-1L]
-      reply
-    }
-    menu <- function(choices, title) if (missing(title)) 1L else choice
-    console <- utils::capture.output({
-      dataset <- ns$choose_columns(ns$inspect_data(list(sex = sex), text), "two-test", text, menu, read)
-    })
-    list(list = utils::tail(grep("^ 1 ", console, value = TRUE), 1L),
-         description = ns$describe_snapshot(dataset, ai), data = ns$make_practice_data(dataset))
+  profiles <- ns$inspect_data(list(sex = rep(c("F", "M"), 60L)), text)
+  automatic <- ns$prepare_dataset(profiles, "two-test", text)
+  replies <- c("1", "1", "")
+  read <- function(prompt) {
+    reply <- replies[[1L]]
+    replies <<- replies[-1L]
+    reply
   }
-  automatic <- show(0L)
-  ordered <- show(2L)
-  unordered <- show(3L)
-  stopifnot(endsWith(automatic$list, paste0("sex  ", text$types$category)),
-            endsWith(ordered$list, paste0("sex  ", text$types$ordered)),
-            endsWith(unordered$list, paste0("sex  ", text$types$unordered)),
-            startsWith(unordered$description, paste("sex:", ai$types$unordered)),
-            identical(automatic$data, ordered$data), identical(automatic$data, unordered$data))
+  picks <- c(6L, 2L)
+  menu <- function(choices, title) {
+    if (missing(title)) return(1L)
+    stopifnot(identical(choices, c("numeric", "binary", "date", "text", "person number", "Hide column")))
+    pick <- picks[[1L]]
+    picks <<- picks[-1L]
+    pick
+  }
+  console <- utils::capture.output(chosen <- ns$choose_columns(profiles, "two-test", text, menu, read))
+  stopifnot(sum(console == " 1  [Shown]  sex  binary") == 2L,
+            any(grepl("^ 1  \\[Hidden\\]  sex +\\(", console)), identical(chosen, automatic),
+            identical(ns$describe_snapshot(chosen, ai), 'sex: binary "F", "M"'))
 }
 check_two_categories()
 

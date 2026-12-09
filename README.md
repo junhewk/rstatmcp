@@ -86,8 +86,8 @@ The AI can use five tools:
 
 | Type | Practice data |
 |---|---|
-| Number | Numbers between rounded limits |
-| Ordered or unordered category | The same categories; groups with fewer than 10 people are merged into "Other" or left out |
+| Numeric | Numbers between rounded limits |
+| Binary, ordinal, or nominal | The same categories; groups with fewer than 10 people are merged into "Other" or left out |
 | Date | Invented dates; the interval between two dates is kept |
 | Text | A few fixed example sentences; the AI never sees your text |
 | Person number | 1, 2, 3, ...; the AI never sees the real IDs |
@@ -115,7 +115,7 @@ Important semantics:
   curved relationships are missing.
 + Age, sex, and other values that are fixed for a person stay fixed across that
   person's rows. Other rows of the same person are roughly as alike as in the
-  real data, except in unordered categories.
+  real data, except in nominal columns.
 + With fewer than 100 people in either half, the practice columns are unrelated
   and `review()` uses all the data.
 

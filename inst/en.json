@@ -78,9 +78,9 @@
   "column_prefix": "Column",
   "types": {
     "number": "numeric",
-    "category": "category",
-    "ordered": "ordered category",
-    "unordered": "unordered category",
+    "binary": "binary",
+    "ordered": "ordinal",
+    "unordered": "nominal",
     "date": "date",
     "text": "text",
     "person": "person number"
@@ -162,21 +162,13 @@
   "practice_no_dataset": "Save a dataset with add_data() first.",
   "warning_prefix": "Warning: ",
   "error_prefix": "Error: ",
-  "column_choices": {
-    "number": "Number",
-    "ordered": "Ordered category",
-    "unordered": "Unordered category",
-    "date": "Date",
-    "text": "Text",
-    "person": "Person number"
-  },
   "order_categories": "Enter the category numbers from low to high, or press Enter to keep the order. ",
   "invalid_order": "Enter each category number once.",
   "date_unavailable": "Some values could not be read as dates.",
   "person_unavailable": "There are no values to identify people.",
   "text_description": "This column holds text you cannot see.",
   "person_description": "Rows with the same number belong to one person. Except for columns with one value per person, practice does not imitate similarity within a person.",
-  "person_description_related": "Rows with the same number belong to one person. Practice roughly imitates how alike one person's rows are, except in unordered categories.",
+  "person_description_related": "Rows with the same number belong to one person. Practice roughly imitates how alike one person's rows are, except in nominal columns.",
   "fixed_description": "One value per person.",
   "practice_examples": [
     "No additional notes.",
