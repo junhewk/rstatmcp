@@ -154,7 +154,11 @@ with_practice_plots <- function(directory, text, korean_font, expr) {
   }, action = "prepend")
   setHook("plot.new", function() {
     if (new_base_page) start_page()
-    if (!copying && korean_font && !nzchar(graphics::par("family"))) graphics::par(family = "AppleGothic")
+    # PDF and PostScript devices know only their own font tables and stop on AppleGothic.
+    if (!copying && korean_font && !nzchar(graphics::par("family")) &&
+        !names(grDevices::dev.cur()) %in% c("pdf", "postscript", "xfig", "pictex")) {
+      graphics::par(family = "AppleGothic")
+    }
   }, action = "prepend")
   setHook("before.grid.newpage", save_page, action = "prepend")
   setHook("grid.newpage", start_page, action = "prepend")

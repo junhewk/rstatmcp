@@ -35,7 +35,8 @@ run_server <- function(lines, data_dir, wait = TRUE) {
     if (!wait && status == 0L) {
       await(function() {
         if (!file.exists(output)) return(FALSE)
-        bytes <- readBin(output, "raw", n = file.size(output))
+        # Windows can refuse to read the file while the server is still writing it.
+        bytes <- tryCatch(readBin(output, "raw", n = file.size(output)), error = function(error) raw())
         length(bytes) > 0L && tail(bytes, 1L) == as.raw(10L)
       }, errors)
     }

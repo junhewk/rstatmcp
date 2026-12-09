@@ -88,6 +88,33 @@ check_first_device <- function() {
   stopifnot(identical(graphics::par("mfrow"), c(2L, 1L)))
 }
 
+check_korean_font_on_pdf <- function() {
+  stopifnot(grDevices::dev.cur() == 1L)
+  directory <- tempfile("practice-korean-pdf-")
+  stopifnot(dir.create(directory))
+  old_options <- options(device = function(...) {
+    grDevices::pdf(file.path(directory, "device.pdf"))
+    grDevices::dev.control(displaylist = "enable")
+  })
+  on.exit({
+    if (grDevices::dev.cur() != 1L) grDevices::dev.off()
+    options(old_options)
+    unlink(directory, recursive = TRUE)
+  })
+  # A Korean session on macOS asks for AppleGothic, which a PDF device does not know,
+  # as in R without RStudio.
+  with_plots <- package_ns$with_practice_plots
+  environment(with_plots) <- list2env(list(
+    normal_plot_device = function(id) identical(names(id), "pdf"),
+    copy_plot_png = function(plot, path, ...) file.create(path)
+  ), parent = package_ns)
+  result <- with_plots(directory, text, TRUE, {
+    plot(1:3)
+    list(ok = TRUE)
+  })
+  stopifnot(result$ok, length(result$plots) == 1L, identical(graphics::par("family"), ""))
+}
+
 check_practice <- function() {
   root <- tempfile("live-practice-")
   stopifnot(dir.create(root))
@@ -273,4 +300,5 @@ check_practice <- function() {
 
 check_figures()
 check_first_device()
+check_korean_font_on_pdf()
 check_practice()

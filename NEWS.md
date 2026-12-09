@@ -2,6 +2,7 @@
 
 - First CRAN release.
 - The help pages are written with roxygen2, and `?rstatmcp` gives an overview of a session.
+- On macOS, a practice plot no longer stops with "invalid font type" when the session uses Korean and the plot device is a PDF, as in R outside RStudio.
 
 # rstatmcp 0.5.6
 
