@@ -7,6 +7,19 @@ practice_data <- function() {
   make_practice_data(dataset)
 }
 
+# Give each invented person a number of rows drawn from the real shares.
+practice_people <- function(column, size, uniform) {
+  counts <- unlist(column$row_counts, use.names = FALSE)
+  rows <- if (length(counts) == 1L) {
+    rep.int(counts, ceiling(size / counts))
+  } else {
+    shares <- cumsum(unlist(column$row_shares, use.names = FALSE))
+    position <- findInterval(uniform(ceiling(size / min(counts))) * shares[[length(shares)]], shares)
+    counts[pmin(position + 1L, length(counts))]
+  }
+  rep(seq_along(rows), rows)[seq_len(size)]
+}
+
 make_practice_data <- function(dataset) {
   # Use a local Park-Miller generator. Practice never changes R's RNG or .Random.seed.
   seed <- 2026
@@ -22,10 +35,7 @@ make_practice_data <- function(dataset) {
   columns <- dataset$columns
   margins <- model_margins(columns)
   person <- person_column(columns)
-  people <- if (length(person)) {
-    rows <- columns[[person]]$rows_per_person
-    rep(seq_len(ceiling(size / rows)), each = rows, length.out = size)
-  }
+  people <- if (length(person)) practice_people(columns[[person]], size, uniform)
   drawn <- draw_model(dataset$model, margins, size, uniform, people)
   names(drawn) <- names(margins)
   data <- data.frame(row.names = seq_len(size))

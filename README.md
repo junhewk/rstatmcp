@@ -3,26 +3,34 @@
 [![R version](https://img.shields.io/badge/R-%E2%89%A5%204.2.0-276DC3.svg)](https://www.r-project.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://opensource.org/license/mit)
 
-`rstatmcp` connects ChatGPT Work and Claude Cowork to your open RStudio
-session through a local Model Context Protocol (MCP) server. It provides
-practice data that resembles your data, runs the AI's practice code in your
-console, and runs an analysis on the real data only after you approve it in
-`review()`.
+Uploading research data to an AI app can break confidentiality and raise
+ethical problems. One solution is to practice the analysis on invented data
+that resembles the original, then apply the same analysis to the original
+data. R alone, or ChatGPT or Claude alone, cannot do this.
 
-**The AI practices on invented people. Your R computes the real result.** You
-see every line of practice code, its output, and its figures in RStudio while
-the AI works.
+`rstatmcp` connects ChatGPT Work and Claude Cowork to your open RStudio
+session through a local Model Context Protocol (MCP) server. The AI practices
+on invented data, and its code, output, and figures appear in RStudio as it
+works. You check the analysis in `review()`, and R runs it on the original
+data. The real results stay on your computer.
+
+**`rstatmcp` is the only R package that does all of this.** `mcptools` lets an
+AI run code in your R session, and `synthpop` and `dataganger` make synthetic
+data. `rstatmcp` connects the AI app through a compiled C++ MCP server, builds
+practice data from rounded summaries without copying any real row, and shows
+the AI's work in RStudio right away.
 
 For Korean documentation, see
 [README_ko.md](https://github.com/junhewk/rstatmcp/blob/main/README_ko.md).
 
 ## Installation
 
-`rstatmcp` is not on CRAN yet. Install the development version from GitHub:
+`rstatmcp` is not on CRAN yet. Install the development version from GitHub.
+`remotes` also installs the packages `rstatmcp` needs:
 
 ```r
 install.packages("remotes")
-remotes::install_github("junhewk/rstatmcp")
+remotes::install_github("junhewk/rstatmcp", upgrade = "never")
 ```
 
 The package contains C++ code. Windows needs
@@ -153,8 +161,8 @@ options(rstatmcp.language = "ko")
 
 ## Development
 
-The current version was tested with ChatGPT Work and RStudio on Windows 11.
-Claude Cowork was tested only with an earlier version. Please report bugs and
+Version 0.5 was tested in RStudio with ChatGPT Work on Windows 11 and with
+Claude Cowork on macOS. Please report bugs and
 feature requests in the
 [GitHub issue tracker](https://github.com/junhewk/rstatmcp/issues).
 

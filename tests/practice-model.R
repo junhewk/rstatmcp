@@ -125,11 +125,26 @@ check_unchanged_draw <- function() {
   with_similarity <- dataset
   with_similarity$model$similarity <- list(.5, 0)
   stopifnot(identical(ns$make_practice_data(with_similarity), expected))
-  dataset$columns$person_id <- list(type = "person", rows_per_person = 2L)
+  dataset$columns$person_id <- list(type = "person", row_counts = list(2L), row_shares = list(1))
   expected$person_id <- rep(1:4, each = 2L)
   stopifnot(identical(ns$make_practice_data(dataset), expected))
 }
 check_unchanged_draw()
+
+check_row_counts <- function() {
+  people <- rep(seq_len(98L), rep(c(1L, 2L, 3L, 4L, 9L), c(30L, 40L, 20L, 5L, 3L)))
+  shares <- ns$row_count_shares(people)
+  stopifnot(identical(shares, list(list(1L, 2L, 3L), list(.31, .41, .29))))
+  column <- list(type = "person", row_counts = shares[[1L]], row_shares = shares[[2L]])
+  drawn <- ns$practice_people(column, 1000L, function(size) stats::runif(size))
+  sizes <- tabulate(drawn)
+  stopifnot(length(drawn) == 1000L, identical(unique(drawn), seq_len(max(drawn))),
+            all(sizes[-length(sizes)] %in% 1:3),
+            max(abs(tabulate(sizes[-length(sizes)], 3L) / (length(sizes) - 1L) - c(.31, .41, .29))) < .08)
+  single <- ns$practice_people(list(row_counts = list(5L)), 12L, function(size) stop("no draw needed"))
+  stopifnot(identical(single, rep(1:3, c(5L, 5L, 2L))))
+}
+check_row_counts()
 
 check_fixed_draw <- function() {
   set.seed(639L)
@@ -315,7 +330,8 @@ seed <- .Random.seed
 dataset <- ns$prepare_dataset(profiles, "practice-model-test", text)
 dataset$labels <- text[c("column_prefix", "other_category")]
 stopifnot(dataset$confirmation_people == 237L, dataset$rows == 700L,
-          identical(dataset$columns$person_id$rows_per_person, 3L),
+          identical(dataset$columns$person_id$row_counts, list(3L)),
+          identical(dataset$columns$person_id$row_shares, list(1)),
           all(vapply(dataset$columns[c("arm", "site", "device")], "[[", character(1L), "type") == "unordered"),
           length(dataset$model$ties) == 3L,
           identical(dataset$columns$grade$type, "ordered"),

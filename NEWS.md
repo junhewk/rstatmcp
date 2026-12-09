@@ -1,3 +1,7 @@
+# rstatmcp 0.5.6
+
+- In practice data, the number of rows per person follows rounded shares from the real data. Before, every person had the median number of rows, so the AI could think that each patient had exactly two teeth. A row count held by fewer than 10 people joins the nearest count.
+
 # rstatmcp 0.5.5
 
 - Column types are now called numeric, binary, ordinal, and nominal. `add_data()` offers binary for a column with two categories, and ordinal or nominal for the others.

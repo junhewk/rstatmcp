@@ -143,6 +143,26 @@ category_choice <- function(values, people, type, order, text) {
        reason = reason, dropped = dropped)
 }
 
+# Shares of people by their number of rows. Counts held by fewer than 10 people
+# join the nearest count.
+row_count_shares <- function(people) {
+  sizes <- tabulate(people)
+  counts <- sort(unique(sizes))
+  number <- vapply(counts, function(count) sum(sizes == count), numeric(1L))
+  repeat {
+    rare <- which(number < 10)
+    if (!length(rare) || length(counts) == 1L) break
+    index <- rare[[which.min(number[rare])]]
+    lower <- if (index > 1L) counts[[index]] - counts[[index - 1L]] else Inf
+    upper <- if (index < length(counts)) counts[[index + 1L]] - counts[[index]] else Inf
+    target <- if (lower <= upper) index - 1L else index + 1L
+    number[[target]] <- number[[target]] + number[[index]]
+    counts <- counts[-index]
+    number <- number[-index]
+  }
+  list(as.list(as.integer(counts)), as.list(round(number / sum(number), 2L)))
+}
+
 column_choice <- function(profile, text, people) {
   type <- profile$type
   metadata <- list(type = type)
@@ -158,7 +178,7 @@ column_choice <- function(profile, text, people) {
   }
   if (type == "person") {
     if (all(is.na(values))) return(list(metadata = metadata, reason = text$person_unavailable))
-    metadata$rows_per_person <- as.integer(round(stats::median(tabulate(people))))
+    metadata[c("row_counts", "row_shares")] <- row_count_shares(people)
   }
   if (type %in% c("number", "date")) {
     present <- !is.na(values)

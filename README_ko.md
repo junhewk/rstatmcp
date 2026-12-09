@@ -1,20 +1,30 @@
 # rstatmcp
 
-`rstatmcp`는 ChatGPT Work와 Claude Cowork를 열려 있는 RStudio 세션에 연결하는
-R 패키지입니다. 내 컴퓨터에서 도는 MCP(Model Context Protocol) 서버를
-사용합니다. 실제 자료를 닮은 연습 자료를 만들고, AI의 연습 코드를 R 콘솔에서
-실행하며, `review()`에서 승인한 분석만 실제 자료로 실행합니다.
+AI 앱에 연구 자료를 그대로 올리면 기밀 유지와 연구 윤리에 문제가 생길 수
+있습니다. 해결책은 원자료와 비슷한 가상 자료로 분석을 연습한 뒤, 같은 분석을
+원자료에 적용하는 것입니다. R만으로도, ChatGPT나 Claude만으로도 이렇게 할 수
+없습니다.
 
-**AI는 가상의 사람 자료로 연습하고, 실제 결과는 내 R이 계산합니다.** AI가
-작업하는 동안 연습 코드와 결과, 그림이 모두 RStudio에 나타납니다.
+`rstatmcp`는 ChatGPT Work와 Claude Cowork를 열려 있는 RStudio 세션에
+연결합니다. 내 컴퓨터에서 도는 MCP(Model Context Protocol) 서버를 사용합니다.
+AI는 가상 자료로 분석을 연습하고, 그 코드와 결과, 그림은 바로 RStudio에
+나타납니다. 연구자가 `review()`에서 확인하면 R이 원자료로 최종 분석을
+실행하며, 실제 결과는 내 컴퓨터에만 저장됩니다.
+
+**이 모든 일을 하는 R 패키지는 `rstatmcp`뿐입니다.** `mcptools`는 AI가 R
+세션에서 코드를 실행하게 하고, `synthpop`과 `dataganger`는 가상 자료를
+만듭니다. `rstatmcp`는 C++로 만든 MCP 서버로 AI 앱을 연결하고, 원자료의 행을
+복사하지 않고 반올림한 요약만으로 가상 자료를 만들며, AI의 작업을 바로
+RStudio에 보여 줍니다.
 
 ## 설치
 
 아직 CRAN에 등록되지 않았습니다. GitHub에서 개발 버전을 설치할 수 있습니다.
+`remotes`가 `rstatmcp`에 필요한 패키지도 함께 설치합니다.
 
 ```r
 install.packages("remotes")
-remotes::install_github("junhewk/rstatmcp")
+remotes::install_github("junhewk/rstatmcp", upgrade = "never")
 ```
 
 C++ 코드가 들어 있어 윈도에서는
@@ -139,8 +149,8 @@ options(rstatmcp.language = "en")
 
 ## 개발
 
-현재 버전은 윈도 11의 ChatGPT Work와 RStudio에서 시험했습니다. Claude Cowork는
-이전 버전으로만 시험했습니다. 버그와 기능 제안은
+0.5 버전은 RStudio와 함께 윈도 11의 ChatGPT Work, macOS의 Claude Cowork에서
+시험했습니다. 버그와 기능 제안은
 [GitHub 이슈](https://github.com/junhewk/rstatmcp/issues)에 남겨 주십시오.
 
 ## 저자
