@@ -88,7 +88,11 @@ call_session_tool <- function(name, arguments, queue, home, text = ai_text(), de
       },
       request_packages = {
         item <- validated_request("packages", arguments, NULL, text)
-        tool_content(sprintf(text$request_queued, enqueue_request(queue, item, text)))
+        id <- enqueue_request(queue, item, text, on_added = function(id) {
+          packages <- paste(unlist(item$packages, use.names = FALSE), collapse = ", ")
+          cat(sprintf(user$review_package_request, id, packages), "\n", user$review_requests, "\n", sep = "")
+        })
+        tool_content(sprintf(text$request_queued, id))
       },
       request_run = request_run(arguments, dataset, queue, home, text, user, deadline),
       get_status = {

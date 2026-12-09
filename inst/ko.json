@@ -6,6 +6,7 @@
   "runner_refresh_failed": "기존 ChatGPT 실행 파일을 갱신하지 못했습니다.",
   "session_busy": "RStudio가 다른 작업을 하고 있습니다. 사용자에게 알리고 잠시 뒤 다시 요청하세요.",
   "review_request": "AI가 실제 자료 분석을 요청했습니다. %d번: %s",
+  "review_package_request": "AI가 패키지 설치를 요청했습니다. %d번: %s",
   "review_requests": "review()를 실행하세요.",
   "queue_full": "확인 대기 중인 요청이 20개입니다. RStudio에서 먼저 확인하세요.",
   "queue_unreadable": "자료 설명 또는 요청을 읽을 수 없습니다.",
@@ -175,6 +176,7 @@
   "person_unavailable": "사람을 구분할 값이 없습니다.",
   "text_description": "AI가 볼 수 없는 텍스트가 들어 있습니다.",
   "person_description": "번호가 같은 행은 한 사람의 자료입니다. 사람마다 값이 하나인 열 말고는, 연습 자료가 같은 사람의 행이 닮는 정도를 반영하지 않습니다.",
+  "person_description_related": "번호가 같은 행은 한 사람의 자료입니다. 연습 자료는 같은 사람의 행이 닮는 정도를 대략 반영합니다. 순서가 없는 범주는 반영하지 않습니다.",
   "fixed_description": "사람마다 값이 하나입니다.",
   "practice_examples": [
     "추가 기록이 없습니다.",

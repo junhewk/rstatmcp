@@ -1,3 +1,8 @@
+# rstatmcp 0.5.3
+
+- When person numbers are shown, practice data approximates how alike one person's rows are for numeric, ordered, and date columns.
+- New package installation requests print their number and package names in RStudio.
+
 # rstatmcp 0.5.2
 
 - The package builds from source with Rtools on Windows, and its tests pass there. Nothing changes in use.

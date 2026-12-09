@@ -14,6 +14,8 @@ approximates pairwise relationships learned from the exploration half.
 If either half has fewer than 100 people, it draws columns independently.
 When person numbers are shown, columns marked as fixed per person use
 one value per person and are missing for whole people.
+The model also approximates within-person similarity for numbers,
+ordered categories, and dates.
 R's random-number generator state stays unchanged. The original CSV and
 the encrypted copy stay closed.
 

@@ -1,5 +1,5 @@
 ^docs$
 ^cran-comments\.md$
-^README\.ko\.md$
+^README_ko\.md$
 ^\.(agents|aws|codex)$
 ^\.gitignore$

@@ -6,6 +6,7 @@
   "runner_refresh_failed": "Could not update the existing ChatGPT launcher.",
   "session_busy": "RStudio is busy. Try again shortly.",
   "review_request": "The AI asks to run an analysis on the real data. Request %d: %s",
+  "review_package_request": "The AI asked to install packages. Request %d: %s",
   "review_requests": "Run review().",
   "queue_full": "20 requests are waiting. Review them first.",
   "queue_unreadable": "Could not read the data description or request.",
@@ -175,6 +176,7 @@
   "person_unavailable": "There are no values to identify people.",
   "text_description": "This column holds text you cannot see.",
   "person_description": "Rows with the same number belong to one person. Except for columns with one value per person, practice does not imitate similarity within a person.",
+  "person_description_related": "Rows with the same number belong to one person. Practice roughly imitates how alike one person's rows are, except in unordered categories.",
   "fixed_description": "One value per person.",
   "practice_examples": [
     "No additional notes.",

@@ -98,6 +98,9 @@ check_unchanged_draw <- function() {
                          arm = factor(c("B", "B", NA, "B", "C", "B", "B", "A"), levels = LETTERS[1:3]),
                          row.names = seq_len(8L))
   stopifnot(identical(ns$make_practice_data(dataset), expected))
+  with_similarity <- dataset
+  with_similarity$model$similarity <- list(.5, 0)
+  stopifnot(identical(ns$make_practice_data(with_similarity), expected))
   dataset$columns$person_id <- list(type = "person", rows_per_person = 2L)
   expected$person_id <- rep(1:4, each = 2L)
   stopifnot(identical(ns$make_practice_data(dataset), expected))
@@ -168,6 +171,54 @@ check_fixed_draw <- function() {
   }
 }
 check_fixed_draw()
+
+check_person_similarity <- function() {
+  set.seed(141L)
+  people <- rep(seq_len(300L), rep(1:4, 75L))
+  size <- length(people)
+  age <- rnorm(300L)[people]
+  treatment <- sample(rep(1:3, 100L))[people]
+  person_effect <- rnorm(300L)[people]
+  row_number <- rnorm(size)
+  outcome <- .2 * age + .6 * (treatment - 2) + sqrt(.5) * person_effect +
+    .45 * row_number + sqrt(.5 - .45^2) * rnorm(size)
+  raw <- list(person_id = sprintf("person-%d", people), age = sprintf("%.4f", age),
+              treatment = LETTERS[treatment], outcome = sprintf("%.4f", outcome),
+              row_number = sprintf("%.4f", row_number))
+  dataset <- ns$prepare_dataset(ns$inspect_data(raw, text), "similarity-test", text)
+  similarity <- unlist(dataset$model$similarity)
+  stopifnot(length(similarity) == 3L, similarity[[1L]] == 0, similarity[[2L]] > 0)
+  real <- ns$restore_dataset(raw, dataset$columns, text)
+  seed <- .Random.seed
+  practice <- ns$make_practice_data(dataset)
+  stopifnot(identical(seed, .Random.seed))
+
+  icc <- function(data, name) {
+    adjusted <- residuals(lm(reformulate(c("age", "treatment"), name), data, na.action = na.exclude))
+    groups <- lapply(split(adjusted, data$person_id), na.omit)
+    groups <- groups[lengths(groups) >= 2L]
+    sizes <- lengths(groups)
+    values <- unlist(groups, use.names = FALSE)
+    person <- factor(rep(seq_along(groups), sizes))
+    means <- anova(lm(values ~ person))[["Mean Sq"]]
+    total <- sum(sizes)
+    k0 <- (total - sum(sizes^2) / total) / (length(sizes) - 1L)
+    (means[[1L]] - means[[2L]]) / (means[[1L]] + (k0 - 1) * means[[2L]])
+  }
+  association <- function(data) cor(data$outcome, data$row_number, use = "complete.obs")
+  contrast <- function(data) diff(range(tapply(data$outcome, data$treatment, mean, na.rm = TRUE)))
+  stopifnot(abs(icc(real, "outcome") - .5) < .12, abs(association(real) - .4) < .10,
+            abs(icc(practice, "outcome") - icc(real, "outcome")) < .15,
+            abs(icc(practice, "row_number")) < .15,
+            abs(association(practice) - association(real)) < .15,
+            abs(contrast(practice) - contrast(real)) < .65)
+
+  raw$outcome <- NULL
+  independent <- ns$prepare_dataset(ns$inspect_data(raw, text), "no-similarity-test", text)
+  stopifnot(!is.null(independent$model), is.null(independent$model$similarity),
+            icc(ns$make_practice_data(independent), "row_number") < .12)
+}
+check_person_similarity()
 
 set.seed(528L)
 candidates <- sprintf("PRIVATE_ID_%04d", 1:1200)
@@ -282,12 +333,13 @@ stopifnot(nrow(ns$make_practice_data(only_groups)) == 700L)
 small <- lapply(raw, function(column) column[person < 100L | person > 233L])
 fallback <- ns$prepare_dataset(ns$inspect_data(small, text), "independent-test", text)
 stopifnot(is.null(fallback$model), is.null(fallback$confirmation_people),
+          grepl(ai$person_description, ns$describe_snapshot(fallback, ai), fixed = TRUE),
           nrow(ns$make_practice_data(fallback)) == 200L)
 
 description <- ns$call_session_tool("describe_data", NULL, queue, root, ai, user = text)
 description <- description$content[[1L]]$text
 stopifnot(grepl(ai$practice_relationships, description, fixed = TRUE),
-          grepl(ai$person_description, description, fixed = TRUE),
+          grepl(ai$person_description_related, description, fixed = TRUE),
           grepl(ai$text_description, description, fixed = TRUE),
           grepl('"1" < "2" < "3" < "4" < "5"', description, fixed = TRUE))
 shared <- c(ns$read_json_text(file.path(queue, "dataset.json")), description, ns$encode_json(practice))

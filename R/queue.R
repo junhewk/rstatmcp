@@ -96,7 +96,7 @@ read_queue_result <- function(queue, id, text) {
   result
 }
 
-enqueue_request <- function(queue, request, text) {
+enqueue_request <- function(queue, request, text, on_added = NULL) {
   dataset <- read_dataset(queue, text)
   if (request$type == "run" && !identical(dataset$id, request$dataset_id)) {
     stop(simpleError(text$dataset_changed))
@@ -117,5 +117,6 @@ enqueue_request <- function(queue, request, text) {
     write_queue_json(file.path(directory, "request.json"), encode_json(c(list(id = id), request)), text)
     published <- TRUE
   })
+  if (!is.null(on_added)) on_added(id)
   id
 }

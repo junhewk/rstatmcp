@@ -287,9 +287,11 @@ prepare_dataset <- function(profiles, id = basename(tempfile("dataset-")), text 
     for (name in names(margins)) {
       if (fixed_per_person(values[[name]], people)) columns[[name]]$fixed <- TRUE
     }
+    margins <- columns[names(margins)]
   }
   model <- if (related && length(margins)) {
-    fit_model(lapply(values[names(margins)], function(value) value[exploration]), margins, people[exploration])
+    fit_model(lapply(values[names(margins)], function(value) value[exploration]),
+              margins, people[exploration], has_person)
   }
   list(id = id, columns = columns, model = model, confirmation_people = if (related) confirmation_people,
        rows = if (related) min(2000L, signif(sum(exploration), 2L)) else 200L,
@@ -368,7 +370,10 @@ describe_snapshot <- function(snapshot, text) {
       return(paste(heading, paste(labels, collapse = separator)))
     }
     if (column$type == "text") return(paste0(heading, ". ", text$text_description))
-    if (column$type == "person") return(paste0(heading, ". ", text$person_description))
+    if (column$type == "person") {
+      description <- if (is.null(snapshot$model)) text$person_description else text$person_description_related
+      return(paste0(heading, ". ", description))
+    }
     bounds <- if (column$type == "date") {
       if (is.null(column$range)) return(paste(heading, text$number_no_range))
       unlist(column$range, use.names = FALSE)

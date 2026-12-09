@@ -198,8 +198,13 @@ stopifnot(isTRUE(call_tool("request_run", arguments)$isError))
 arguments$summary <- text$practice_range
 arguments$code <- 'base::system("PRIVATE_CSV_PATH")'
 stopifnot(isTRUE(call_tool("request_run", arguments)$isError))
-packages <- call_tool("request_packages", list(packages = list("ggplot2")))
+package_arguments <- list(packages = list("ggplot2", "stats"))
+notice <- utils::capture.output(packages <- call_tool("request_packages", package_arguments))
+package_arguments$packages <- rev(package_arguments$packages)
+repeated_notice <- utils::capture.output(repeated_packages <- call_tool("request_packages", package_arguments))
 stopifnot(identical(message_text(packages), sprintf(ai$request_queued, 2L)),
+          identical(notice, c("The AI asked to install packages. Request 2: ggplot2, stats", text$review_requests)),
+          identical(repeated_packages, packages), !length(repeated_notice),
           identical(message_text(call_tool("get_status", list(id = 2L))), sprintf(ai$request_waiting, 2L)),
           isTRUE(call_tool("request_packages", list(packages = list("curl")))$isError),
           isTRUE(call_tool("describe_data", list(extra = "PRIVATE_PERSON_1"))$isError),

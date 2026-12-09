@@ -80,6 +80,13 @@ unit_ranks <- function(values) {
     (ranks - mean(ranks, na.rm = TRUE)) / deviation
 }
 
+latent_correlation <- function(observed, count, coefficients, grid, powers) {
+  if (is.na(observed) || observed == 0) return(0)
+  shrunk <- observed * max(0, 1 - 1 / (count * observed^2))
+  if (shrunk == 0) return(0)
+  grid[[which.min(abs(powers %*% coefficients - shrunk))]]
+}
+
 fit_correlations <- function(ranks, coefficients, people) {
   correlations <- diag(ncol(ranks))
   grid <- seq(-95, 95) / 100
@@ -90,15 +97,30 @@ fit_correlations <- function(ranks, coefficients, people) {
       count <- length(unique(people[complete]))
       if (count < 30L) next
       observed <- suppressWarnings(stats::cor(rank(ranks[complete, left]), rank(ranks[complete, right])))
-      if (is.na(observed) || observed == 0) next
-      shrunk <- observed * max(0, 1 - 1 / (count * observed^2))
-      if (shrunk == 0) next
-      expected <- powers %*% (coefficients[, left] * coefficients[, right])
-      correlation <- grid[[which.min(abs(expected - shrunk))]]
+      correlation <- latent_correlation(observed, count, coefficients[, left] * coefficients[, right], grid, powers)
       correlations[left, right] <- correlations[right, left] <- correlation
     }
   }
   correlations
+}
+
+fit_similarity <- function(values, people, coefficients, grid, powers) {
+  present <- !is.na(values)
+  groups <- split(values[present], people[present])
+  groups <- groups[lengths(groups) >= 2L]
+  count <- length(groups)
+  if (count < 30L) return(0)
+
+  sizes <- lengths(groups)
+  total <- sum(sizes)
+  means <- vapply(groups, mean, numeric(1L))
+  center <- sum(sizes * means) / total
+  between <- sum(sizes * (means - center)^2) / (count - 1L)
+  within <- sum(vapply(groups, function(group) sum((group - mean(group))^2), numeric(1L))) / (total - count)
+  k0 <- (total - sum(sizes^2) / total) / (count - 1L)
+  observed <- (between - within) / (between + (k0 - 1) * within)
+  if (!is.finite(observed) || observed <= 0) return(0)
+  latent_correlation(observed, count, coefficients^2, grid, powers)
 }
 
 fit_shift <- function(ranks, categories, levels, people, grid, expected) {
@@ -151,12 +173,13 @@ fit_tie <- function(left, right, left_levels, right_levels, people) {
   round(ties, 1L)
 }
 
-fit_model <- function(values, margins, people) {
+fit_model <- function(values, margins, people, has_person = FALSE) {
   unordered <- which(vapply(margins, function(margin) margin$type == "unordered", logical(1L)))
   other <- setdiff(seq_along(margins), unordered)
   levels <- lengths(lapply(margins, "[[", "categories"))
 
   correlations <- shifts <- list()
+  similarity <- numeric()
   if (length(other)) {
     normal <- stats::qnorm(stats::ppoints(1999L))
     basis <- hermite(normal)
@@ -165,6 +188,15 @@ fit_model <- function(values, margins, people) {
     }, numeric(ncol(basis)))
     ranks <- vapply(other, function(index) unit_ranks(values[[index]]), numeric(length(people)))
     correlations <- as.list(fit_correlations(ranks, coefficients, people))
+
+    if (has_person) {
+      similarity <- numeric(length(other))
+      grid <- seq(0, 95) / 100
+      powers <- outer(grid, seq_len(nrow(coefficients)), `^`)
+      for (index in which(!fixed_margins(margins[other]))) {
+        similarity[[index]] <- fit_similarity(ranks[, index], people, coefficients[, index], grid, powers)
+      }
+    }
 
     grid <- seq(-40, 40) / 20
     degree <- seq_len(ncol(basis))
@@ -184,7 +216,9 @@ fit_model <- function(values, margins, people) {
       ties[[paste(left, right)]] <- as.list(fit_tie(values[[i]], values[[j]], levels[[i]], levels[[j]], people))
     }
   }
-  list(correlations = correlations, shifts = shifts, ties = ties)
+  model <- list(correlations = correlations, shifts = shifts, ties = ties)
+  if (any(similarity > 0)) model$similarity <- as.list(similarity)
+  model
 }
 
 positive_covariance <- function(covariance, minimum) {
@@ -255,6 +289,23 @@ fixed_group_effects <- function(model, margins, drawn, groups, correlation) {
        covariance = correlation - crossprod(coefficients, covariance %*% coefficients))
 }
 
+draw_person_latent <- function(noise, upper, fixed, similarity, normal, first) {
+  varying <- length(fixed) + seq_along(similarity)
+  block <- upper[varying, varying, drop = FALSE]
+  residual <- crossprod(block)
+  variance <- diag(residual)
+  shared <- pmin(.95, pmax(0, similarity - (1 - variance)) / variance)
+  scale <- sqrt(shared)
+  row_covariance <- positive_covariance(residual - outer(scale, scale) * residual, .02)
+  person_noise <- matrix(normal(nrow(noise) * length(varying)), nrow(noise), length(varying))
+  person <- sweep(person_noise[first, , drop = FALSE] %*% block, 2L, scale, "*")
+
+  latent <- noise[, fixed, drop = FALSE] %*% upper[fixed, , drop = FALSE]
+  latent[, varying] <- latent[, varying, drop = FALSE] +
+    noise[, varying, drop = FALSE] %*% chol(row_covariance) + person
+  latent
+}
+
 draw_model <- function(model, margins, size, uniform, people = NULL) {
   normal <- function(count) stats::qnorm(uniform(count))
   fixed <- fixed_margins(margins)
@@ -285,24 +336,28 @@ draw_model <- function(model, margins, size, uniform, people = NULL) {
     correlation <- matrix(unlist(model$correlations), dimension, dimension)
     correlation <- stats::cov2cor(positive_covariance(correlation, .02))
     noise <- matrix(normal(size * dimension), size, dimension)
-    if (any(fixed)) {
-      effects <- if (length(fixed_groups)) fixed_group_effects(model, groups, group_draws, fixed_groups, correlation)
-      covariance <- positive_covariance(if (is.null(effects)) correlation else effects$covariance, .05)
-      constant <- which(fixed[other])
-      priority <- c(constant, which(!fixed[other]))
-      leading <- seq_along(constant)
-      noise[, leading] <- noise[first, leading, drop = FALSE]
-      latent <- (noise %*% chol(covariance[priority, priority, drop = FALSE]))[, order(priority), drop = FALSE]
-      if (!is.null(effects)) latent <- effects$mean + latent
-      # Preserve exact ties for ranking after matrix multiplication.
-      latent[, constant] <- latent[first, constant, drop = FALSE]
-      if (!is.null(effects)) {
-        for (index in seq_len(dimension)) {
-          latent[, index] <- stats::qnorm((rank(latent[, index]) - .5) / size)
-        }
-      }
+    effects <- if (length(fixed_groups)) fixed_group_effects(model, groups, group_draws, fixed_groups, correlation)
+    covariance <- if (is.null(effects)) correlation else effects$covariance
+    if (any(fixed)) covariance <- positive_covariance(covariance, .05)
+    constant <- which(fixed[other])
+    varying <- which(!fixed[other])
+    priority <- c(constant, varying)
+    leading <- seq_along(constant)
+    noise[, leading] <- noise[first, leading, drop = FALSE]
+    upper <- chol(covariance[priority, priority, drop = FALSE])
+    if (length(people) && !is.null(model$similarity)) {
+      latent <- draw_person_latent(noise, upper, leading, unlist(model$similarity)[varying], normal, first)
     } else {
-      latent <- noise %*% chol(correlation)
+      latent <- noise %*% upper
+    }
+    latent <- latent[, order(priority), drop = FALSE]
+    if (!is.null(effects)) latent <- effects$mean + latent
+    # Preserve exact ties for ranking after matrix multiplication.
+    latent[, constant] <- latent[first, constant, drop = FALSE]
+    if (!is.null(effects)) {
+      for (index in seq_len(dimension)) {
+        latent[, index] <- stats::qnorm((rank(latent[, index]) - .5) / size)
+      }
     }
     for (index in seq_along(other)) {
       drawn[[other[[index]]]] <- draw_margin(margins[[other[[index]]]], latent[, index])
