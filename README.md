@@ -37,13 +37,24 @@ data that you approve:
 | Original data | Open to tools that run in your session | The AI names the original file to regenerate the synthetic data; a guide tells it not to read the file | An encrypted copy for the session; R removes the real data from memory, and the file's name and location never reach the AI |
 | Analysis on the real data | The AI runs it and sees the results | You run it yourself | R runs it after you approve it in `review()`; results stay on your computer |
 
-`install.packages("dataganger")` does not install `synthpop`. `dataganger`
-lists it only as a suggested package and uses a simpler internal engine
-without it.
-
 The C++ server starts without loading R. It passes the AI's calls to the
 RStudio session you already have open, over a local socket with a random
 token, so the AI's work appears where you work.
+
+Measured on Linux (Intel N200, R 4.6.2), with each package's tool running
+`1 + 1` in an open R session:
+
+| | Server start | First code call | Later calls (median) |
+|---|---|---|---|
+| `rstatmcp` 0.5.6 | 1 ms | 16 ms | 10 ms |
+| `mcptools` 1.0.3 | 670 ms | 410 ms | 8 ms |
+| [`ClaudeR`](https://github.com/IMNMV/ClaudeR) 0.16.7 | 460 ms | 270 ms | 21 ms |
+
+Server start is the time from launching the server to its first reply, the
+median of nine starts. The first code call includes connecting to the R
+session. `rstatmcp`'s `try_code` also saves the code and output and prints
+them in the console. `mcptools` has no tool that runs code, so a minimal one
+was registered.
 
 ## Installation
 
