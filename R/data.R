@@ -575,6 +575,50 @@ add_data_file <- function(queue, text, choose_file = file.choose, ask = openssl:
   invisible(TRUE)
 }
 
+#' Add a CSV file for AI practice and review
+#'
+#' Opens a file chooser for a CSV file in an interactive R session. Choose
+#' the columns and their types, then check the description and practice rows
+#' before saving. The types are numeric, binary, ordinal, nominal, date,
+#' text, and person number for repeated rows of one person. You can also
+#' hide a column.
+#'
+#' @details
+#' Saving starts a local socket listener and allows the AI to run practice
+#' code and create variables in this R session. The newest listening R
+#' session receives calls from the registered tools. Practice files and real
+#' results go in \file{~/rstatmcp-results}. The session keeps a
+#' password-encrypted copy of the CSV file, the column description, and the
+#' request queue in its temporary directory. R keeps the listener's port and
+#' access token in \file{session.json} in the package's user data directory.
+#' Run `add_data()` again after restarting R.
+#'
+#' R draws invented people from rounded column summaries and learns
+#' approximate pairwise relationships from the exploration half of the
+#' people. When a person ID is available, each person's rows stay together,
+#' even if the person number is hidden. Use [review()] to check practice
+#' findings on the confirmation half. If either half has fewer than 100
+#' people, R draws practice columns independently and reviews all the data.
+#' When a person number is shown, the preview marks columns with one value
+#' per person.
+#'
+#' After you change the dataset, the next practice call prepares a new `data`
+#' object with [practice_data()]. The password opens the encrypted copy when
+#' [review()] needs the real data. The original CSV file stays where it is.
+#'
+#' Set `options(rstatmcp.language = "en")` or
+#' `options(rstatmcp.language = "ko")` to choose the console language. By
+#' default, messages follow the language of the R session, with English for
+#' languages other than Korean.
+#'
+#' @return Invisibly, `NULL`.
+#' @seealso [connect()] to install the connection, [practice_data()] for the
+#'   practice data, [review()] to approve requests.
+#' @export
+#' @examples
+#' if (interactive()) {
+#'   add_data()
+#' }
 add_data <- function() {
   text <- user_text()
   if (!interactive()) stop(text$data_interactive, call. = FALSE)

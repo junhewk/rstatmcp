@@ -270,6 +270,47 @@ review_decision <- function(item, dataset, text, menu = utils::menu) {
   }
 }
 
+#' Review the AI's requests
+#'
+#' Shows the AI's summary, R code, and requested packages, and runs the
+#' requests you approve. The AI sends a request after you choose which
+#' practice analyses to apply to the real data. The session checks each
+#' analysis on practice data in a clean R process before queuing it.
+#' Approved analyses run on the selected real data in a separate R process.
+#'
+#' @details
+#' Practice runs happen in the open R session. Code and output appear in the
+#' console and figures appear in the Plots pane. The \file{practice} folder
+#' under \file{~/rstatmcp-results} holds numbered runs with their scripts,
+#' output, and PNG figures. Replies to the AI include up to four PNG figures.
+#'
+#' To approve an analysis, enter the password set in [add_data()] to open the
+#' encrypted copy. The selected real data stays in memory only while this
+#' call reviews requests.
+#'
+#' Choose the confirmation half to check a finding from practice. Choose all
+#' data for an analysis planned before practice. When either half has fewer
+#' than 100 people, approved analyses use all data. The output and
+#' \file{log.csv} record the choice of rows. The saved \file{analysis.R}
+#' selects the same rows from the original CSV file.
+#'
+#' The real run saves its output, plots, and a script that reruns it under
+#' \file{rstatmcp-results} in the home folder. A dated result folder takes
+#' the next free number for that day, and \file{log.csv} records it. The log
+#' header uses the language in effect when the log is created; new entries
+#' use the current session's language. Request numbers start at 1 in each R
+#' session. The console shows the output, and the RStudio Viewer or a browser
+#' shows the PNG figures. The AI receives only the request status. On macOS
+#' the real run uses a sandbox. Windows and Linux show a notice before
+#' approval that the run has no sandbox.
+#'
+#' @return Invisibly, `NULL`.
+#' @seealso [add_data()], [practice_data()].
+#' @export
+#' @examples
+#' if (interactive()) {
+#'   review()
+#' }
 review <- function() {
   text <- user_text()
   if (!interactive()) stop(simpleError(text$review_interactive))

@@ -1,5 +1,39 @@
 practice_marker <- ".rstatmcp_practice_data"
 
+#' Generate practice data for the current R session
+#'
+#' Recreates the invented practice data for the dataset saved with
+#' [add_data()] in this R session.
+#'
+#' @details
+#' The generator draws invented people from rounded summaries. It
+#' approximates pairwise relationships learned from the exploration half. If
+#' either half has fewer than 100 people, it draws columns independently.
+#' When person numbers are shown, columns marked as fixed per person have one
+#' value per person and are missing for whole people. The model also
+#' approximates how alike one person's rows are in numeric, binary, ordinal,
+#' and date columns. R's random-number generator state stays unchanged. The
+#' original CSV file and the encrypted copy stay closed.
+#'
+#' Save a dataset with [add_data()] before calling this function. The
+#' listener runs `data <- rstatmcp::practice_data()` when it needs to prepare
+#' `data` for a practice call.
+#'
+#' @return A data frame with one column for each selected column, or no
+#'   columns when none are selected. The number of rows is the size of the
+#'   exploration half rounded to two significant digits, capped at 2000.
+#'   Independent practice uses 200 rows. Binary, ordinal, and nominal columns
+#'   are factors, date columns are `Date` vectors, and text columns contain
+#'   fixed example sentences. Person numbers are grouped integers, and the
+#'   number of rows per person follows rounded shares from the real data.
+#'   Other columns have rounded missing shares of at least two percent.
+#' @seealso [add_data()], [review()].
+#' @export
+#' @examples
+#' if (interactive()) {
+#'   add_data()
+#'   head(practice_data())
+#' }
 practice_data <- function() {
   text <- user_text()
   dataset <- read_dataset(queue_directory(), text)

@@ -2,10 +2,11 @@ Package: rstatmcp
 Type: Package
 Title: Practice and Review Local R Analyses with Desktop AI Apps
 Version: 0.5.6
-Authors@R: person("Junhewk", "Kim", role = c("aut", "cre"),
+Authors@R: person("Junhewk", "Kim", role = c("aut", "cre", "cph"),
     email = "junhewk.kim@gmail.com")
-Description: Helps researchers using 'ChatGPT Work' or 'Claude Cowork'
-    develop and review analyses in 'RStudio'. A local Model Context Protocol
+Description: Helps researchers who use the desktop artificial intelligence
+    (AI) apps 'ChatGPT Work' or 'Claude Cowork' develop and review analyses in
+    'RStudio'. A local Model Context Protocol
     (<https://modelcontextprotocol.io/>) server connects the desktop app to
     an open R session over a local socket. The app practices
     on reproducible simulated data, then submits selected analyses for review.
@@ -15,8 +16,11 @@ License: MIT + file LICENSE
 URL: https://github.com/junhewk/rstatmcp
 BugReports: https://github.com/junhewk/rstatmcp/issues
 Encoding: UTF-8
+Language: en-US
+Roxygen: list(markdown = TRUE)
 Depends: R (>= 4.2.0)
 Imports: grDevices, graphics, jsonlite, later (>= 1.0.0), openssl (>= 2.0.6),
     Rcpp, stats, tools, utils
 LinkingTo: rapidjsonr, Rcpp, later
 SystemRequirements: C++17
+Config/roxygen2/version: 8.1.2

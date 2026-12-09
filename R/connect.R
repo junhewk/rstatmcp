@@ -1,3 +1,40 @@
+#' Connect a desktop AI app to R
+#'
+#' @description
+#' Creates and opens a local installer for 'Claude Cowork' or 'ChatGPT Work'.
+#' Choose Install in the app. If the ChatGPT plugin is already installed and
+#' its tools fail, choose Uninstall in its \dQuote{...} menu, then Install.
+#'
+#' After installing, run `library(rstatmcp)` in an interactive R session and
+#' save a dataset with [add_data()]. Keep Claude Desktop open while using
+#' Cowork, or start a new Work conversation in ChatGPT. To check the
+#' connection, ask the app to call its `describe_data` tool.
+#'
+#' @details
+#' For ChatGPT, `connect()` asks for confirmation in an interactive R session
+#' before it creates the installer files and updates
+#' \file{~/.agents/plugins/marketplace.json}.
+#'
+#' The installed MCP server lists its tools on its own. It relays tool calls
+#' to the newest listening R session over a local socket. Practice code,
+#' output, and plots appear in that session. Keep real data out of the
+#' listening workspace. Saving with [add_data()] refreshes a previously
+#' installed ChatGPT launcher to use the current server. Run
+#' `connect("Claude")` again to update the Claude installer.
+#'
+#' On Windows, `connect()` checks that the server starts and reports a
+#' startup failure with the name of the Smart App Control setting.
+#'
+#' @param app Either `"Claude"` or `"ChatGPT"`. The default, `NULL`, opens a
+#'   menu in an interactive R session.
+#' @return Invisibly, the path to the Claude bundle or the ChatGPT
+#'   installation link. Canceling the menu returns `NULL` invisibly.
+#' @seealso [add_data()] to load data, [review()] to approve requests.
+#' @export
+#' @examples
+#' if (interactive()) {
+#'   connect()
+#' }
 connect <- function(app = NULL) {
   text <- user_text()
   apps <- c("Claude", "ChatGPT")
