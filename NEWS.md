@@ -1,3 +1,7 @@
+# rstatmcp 0.5.2
+
+- The package builds from source with Rtools on Windows, and its tests pass there. Nothing changes in use.
+
 # rstatmcp 0.5.1
 
 - Practice columns that are fixed per person share one value across that person's rows. A fixed date is preferred as the reference for date intervals.

@@ -9,6 +9,7 @@
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#include <shellapi.h>
 #else
 #include <sys/stat.h>
 #endif
@@ -244,8 +245,11 @@ int run(const Path& catalog, const Path& record, std::string version) {
 }  // namespace rstatmcp
 
 #ifdef _WIN32
-int wmain(int argc, wchar_t** argv) {
-  if (argc != 4) return 1;
+int main() {
+  // main() would get paths in the ANSI code page, so read the Unicode command line.
+  int argc = 0;
+  wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  if (argv == nullptr || argc != 4) return 1;
   if (_setmode(_fileno(stdin), _O_BINARY) < 0 || _setmode(_fileno(stdout), _O_BINARY) < 0) return 1;
   const std::wstring version(argv[3]);
   return rstatmcp::run(argv[1], argv[2], {version.begin(), version.end()});

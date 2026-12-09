@@ -65,7 +65,7 @@ replies <- discovery$messages
 hello <- replies[[1L]]$result
 stopifnot(length(replies) == 10L,
           identical(hello$protocolVersion, "2024-11-05"),
-          identical(hello$serverInfo, list(name = "rstatmcp", version = "0.5.1")),
+          identical(hello$serverInfo, list(name = "rstatmcp", version = "0.5.2")),
           identical(hello$capabilities$tools, ns$empty_object()),
           grepl(ai$language_rule, hello$instructions, fixed = TRUE),
           identical(replies[[2L]]$result$tools, ai$tools),
@@ -131,6 +131,9 @@ start_test_session <- function(directory) {
     'save <- TRUE',
     'add()',
     'stopifnot(!is.null(ns$.live_state$session), file.exists(path))',
+    # Windows locks a redirected stdout until the session ends, so keep a readable copy.
+    'log <- file(file.path(home, "session.log"), "wt")',
+    'sink(log, split = TRUE)',
     'stopifnot(file.create(file.path(home, "ready")))',
     'deadline <- Sys.time() + 85',
     'while (!file.exists(file.path(home, "stop")) && Sys.time() < deadline) {',
@@ -140,13 +143,15 @@ start_test_session <- function(directory) {
     '    later::run_now(timeoutSecs = 5, loop = later::global_loop())',
     '    resume()',
     '  } else later::run_now(timeoutSecs = 0.1, loop = later::global_loop())',
-    '  flush(stdout())',
+    '  flush(log)',
     '}',
+    'sink()',
+    'close(log)',
     'invisible(grDevices::dev.off())'
   ), script, useBytes = TRUE)
   stopifnot(system2(rscript, c("--vanilla", quoted(script)), stdout = stdout, stderr = stderr, wait = FALSE) == 0L)
   await(function() file.exists(file.path(directory, "ready")), stderr)
-  list(directory = directory, record = record, stdout = stdout, stderr = stderr)
+  list(directory = directory, record = record, log = file.path(directory, "session.log"), stderr = stderr)
 }
 
 test_live_session <- function() {
@@ -220,7 +225,7 @@ test_replacement <- function() {
   stopifnot(ns$start_listener(live$record, queue, root, text))
   current <- ns$read_session_record(live$record)
   stopifnot(current$pid == Sys.getpid(), !identical(current$token, old$token))
-  await(function() text$session_replaced %in% readLines(live$stdout, warn = FALSE), live$stderr)
+  await(function() text$session_replaced %in% readLines(live$log, warn = FALSE), live$stderr)
   stopifnot(identical(ns$read_session_record(live$record), current))
   if (identical(Sys.info()[["sysname"]], "Linux")) {
     child <- parallel::mcparallel({
